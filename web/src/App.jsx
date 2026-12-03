@@ -1,0 +1,323 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Login from './components/Login';
+import ChatHeader from './components/ChatHeader';
+import MessageList from './components/MessageList';
+import Composer from './components/Composer';
+import SettingsSheet from './components/SettingsSheet';
+import Toast from './components/Toast';
+import Lightbox from './components/Lightbox';
+
+const EMPTY_THEME = {
+  background: null,
+  bot_avatar: null,
+  user_avatar: null,
+  bot_name: 'AstrBot',
+};
+
+export default function App() {
+  const [authState, setAuthState] = useState('loading');
+  const [me, setMe] = useState({ id: '', name: '网页用户' });
+  const [bot, setBot] = useState({ id: '', name: 'AstrBot' });
+  const [theme, setTheme] = useState(EMPTY_THEME);
+  const [messages, setMessages] = useState([]);
+  const [upstream, setUpstream] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [dark, setDark] = useState(() =>
+    document.documentElement.classList.contains('dark')
+  );
+  const [quote, setQuote] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [toast, setToast] = useState('');
+  const [lightbox, setLightbox] = useState('');
+
+  const wsRef = useRef(null);
+  const reconnectTimer = useRef(null);
+  const delayRef = useRef(1000);
+  const toastTimer = useRef(null);
+
+  const showToast = useCallback((text) => {
+    if (!text) return;
+    setToast(text);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(''), 3000);
+  }, []);
+
+  const applyTheme = useCallback((next) => {
+    if (!next) return;
+    setTheme((prev) => ({ ...prev, ...next }));
+    if (next.bot_name) {
+      setBot((prev) => ({ ...prev, name: next.bot_name }));
+    }
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark);
+    localStorage.setItem('qq-dark', dark ? '1' : '0');
+    if (window.AstrBotApp && window.AstrBotApp.setDarkMode) {
+      window.AstrBotApp.setDarkMode(dark);
+    }
+  }, [dark]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/me', { cache: 'no-store' })
+      .then((response) => response.json())
+      .then((data) => {
+        if (cancelled) return;
+        if (data.authenticated) {
+          setMe(data.me || { id: '', name: '网页用户' });
+          setBot(data.bot || { id: '', name: 'AstrBot' });
+          setTheme({ ...EMPTY_THEME, ...(data.theme || {}) });
+          setAuthState('chat');
+        } else {
+          setAuthState('login');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAuthState('login');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (authState !== 'chat') return undefined;
+
+    let stopped = false;
+    let socket = null;
+
+    const handleServerMessage = (payload) => {
+      if (!payload || typeof payload !== 'object') return;
+
+      if (payload.type === 'init') {
+        setMessages(Array.isArray(payload.messages) ? payload.messages : []);
+        if (payload.me) setMe(payload.me);
+        if (payload.bot) setBot(payload.bot);
+        if (payload.theme) setTheme({ ...EMPTY_THEME, ...payload.theme });
+        setUpstream(Boolean(payload.upstream));
+        setTyping(Boolean(payload.typing));
+        return;
+      }
+
+      if (payload.type === 'message' && payload.message) {
+        const message = payload.message;
+        setMessages((prev) =>
+          prev.some((item) => item.id === message.id)
+            ? prev
+            : [...prev, message]
+        );
+        if (message.direction === 'bot') setTyping(false);
+        return;
+      }
+
+      if (payload.type === 'message_status') {
+        setMessages((prev) =>
+          prev.map((item) =>
+            item.id === payload.id ? { ...item, status: payload.status } : item
+          )
+        );
+        return;
+      }
+
+      if (payload.type === 'theme') {
+        applyTheme(payload.theme);
+        return;
+      }
+
+      if (payload.type === 'status') {
+        setUpstream(Boolean(payload.upstream));
+        return;
+      }
+
+      if (payload.type === 'typing') {
+        setTyping(Boolean(payload.value));
+        return;
+      }
+
+      if (payload.type === 'error') {
+        showToast(payload.message || '操作失败');
+      }
+    };
+
+    const open = () => {
+      const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      socket = new WebSocket(scheme + '://' + window.location.host + '/ws');
+      wsRef.current = socket;
+
+      socket.addEventListener('open', () => {
+        delayRef.current = 1000;
+      });
+
+      socket.addEventListener('message', (event) => {
+        try {
+          handleServerMessage(JSON.parse(event.data));
+        } catch (error) {
+          /* ignore malformed payload */
+        }
+      });
+
+      socket.addEventListener('close', () => {
+        if (stopped) return;
+        setUpstream(false);
+        if (wsRef.current === socket) wsRef.current = null;
+        reconnectTimer.current = setTimeout(open, delayRef.current);
+        delayRef.current = Math.min(delayRef.current * 2, 15000);
+      });
+
+      socket.addEventListener('error', () => {
+        /* close handler reconnects */
+      });
+    };
+
+    open();
+
+    return () => {
+      stopped = true;
+      clearTimeout(reconnectTimer.current);
+      if (socket) {
+        socket.onclose = null;
+        socket.close();
+      }
+      wsRef.current = null;
+    };
+  }, [authState, applyTheme, showToast]);
+
+  const login = async (password) => {
+    const response = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) {
+      throw new Error(data.error || '密码错误');
+    }
+    const meResponse = await fetch('/api/me', { cache: 'no-store' });
+    const meData = await meResponse.json();
+    if (!meData.authenticated) throw new Error('登录状态异常');
+    setMe(meData.me || { id: '', name: '网页用户' });
+    setBot(meData.bot || { id: '', name: 'AstrBot' });
+    setTheme({ ...EMPTY_THEME, ...(meData.theme || {}) });
+    setAuthState('chat');
+  };
+
+  const logout = async () => {
+    try {
+      await fetch('/api/logout', { method: 'POST' });
+    } catch (error) {
+      /* ignore */
+    }
+    setAuthState('login');
+    setMessages([]);
+    setUpstream(false);
+    setTyping(false);
+    setQuote(null);
+    setSettingsOpen(false);
+    setTheme(EMPTY_THEME);
+    setBot({ id: '', name: 'AstrBot' });
+    if (wsRef.current) wsRef.current.close();
+  };
+
+  const send = ({ text, images, quoteId }) => {
+    const socket = wsRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      showToast('连接断开，正在重连');
+      return false;
+    }
+    socket.send(
+      JSON.stringify({
+        type: 'send',
+        text: text || '',
+        images: images || [],
+        quote_id: quoteId || '',
+      })
+    );
+    return true;
+  };
+
+  const retry = (id) => {
+    const socket = wsRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      showToast('连接断开，无法重发');
+      return;
+    }
+    socket.send(JSON.stringify({ type: 'retry', id }));
+    showToast('正在重发…');
+  };
+
+  const uploadImage = async (file) => {
+    const form = new FormData();
+    form.append('file', file, file.name || 'image');
+    try {
+      const response = await fetch('/api/upload', { method: 'POST', body: form });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.ok) {
+        return { name: data.name, url: data.url };
+      }
+      showToast(data.error || '图片上传失败');
+      return null;
+    } catch (error) {
+      showToast('图片上传失败');
+      return null;
+    }
+  };
+
+  if (authState === 'loading') {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[#F2F3F5] text-[13px] text-[#999] dark:bg-[#1B1B1F] dark:text-[#777]">
+        加载中…
+      </div>
+    );
+  }
+
+  if (authState === 'login') {
+    return <Login onLogin={login} />;
+  }
+
+  return (
+    <div className="flex min-h-[100dvh] justify-center bg-[#F2F3F5] dark:bg-[#1B1B1F]">
+      <div className="flex h-[100dvh] w-full max-w-[480px] flex-col overflow-hidden bg-[#F2F3F5] dark:bg-[#1B1B1F] sm:border-x sm:border-[#E5E5E5] sm:dark:border-[#2C2C30]">
+        <ChatHeader
+          bot={bot}
+          theme={theme}
+          upstream={upstream}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+        <MessageList
+          messages={messages}
+          me={me}
+          bot={bot}
+          theme={theme}
+          typing={typing}
+          dark={dark}
+          onQuote={setQuote}
+          onLightbox={setLightbox}
+          onRetry={retry}
+        />
+        <Composer
+          onSend={send}
+          onUploadImage={uploadImage}
+          onToast={showToast}
+          quote={quote}
+          onClearQuote={() => setQuote(null)}
+        />
+      </div>
+
+      <SettingsSheet
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        botName={bot.name}
+        dark={dark}
+        onToggleDark={() => setDark((value) => !value)}
+        onTheme={applyTheme}
+        onLogout={logout}
+        onToast={showToast}
+      />
+
+      <Toast text={toast} />
+      <Lightbox url={lightbox} onClose={() => setLightbox('')} />
+    </div>
+  );
+}

@@ -1,0 +1,42 @@
+services:
+  astrbot:
+    image: soulter/astrbot:latest
+    restart: unless-stopped
+    ports:
+      - "${ASTRBOT_UI_PORT:-6185}:6185"
+      - "${ASTRBOT_ONEBOT_PORT:-6199}:6199"
+    volumes:
+      - ./astrbot/data:/AstrBot/data
+    networks:
+      - astrbot-net
+
+  webchat:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${WEBCHAT_PORT:-8090}:8090"
+    environment:
+      ONEBOT_WS_URL: ${ONEBOT_WS_URL:-ws://astrbot:6199/ws}
+      ONEBOT_ACCESS_TOKEN: ${ONEBOT_ACCESS_TOKEN:-}
+      SELF_ID: ${SELF_ID:-10000}
+      USER_ID: ${USER_ID:-10001}
+      USER_NAME: ${USER_NAME:-网页用户}
+      BOT_NAME: ${BOT_NAME:-AstrBot}
+      WEBCHAT_PASSWORD: ${WEBCHAT_PASSWORD:-change-me}
+      DATA_DIR: /data
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://webchat:8090}
+      ASTRBOT_DATA_DIR: /astrbot-data
+      ASTRBOT_DATA_PREFIX: /AstrBot/data
+    volumes:
+      - ./webchat/data:/data
+      - ./astrbot/data:/astrbot-data:ro
+    depends_on:
+      - astrbot
+    networks:
+      - astrbot-net
+
+networks:
+  astrbot-net:
+    driver: bridge

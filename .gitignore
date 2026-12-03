@@ -1,0 +1,34 @@
+# Environment
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Web
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Runtime data
+webchat/data/
+astrbot/data/
+
+# Android
+android/build/
+android/**/*.apk
+android/**/*.idsig
+android/**/*.keystore
+android-sdk/
+*.jks
+
+# Tooling / OS
+.DS_Store
+Thumbs.db
+dist/
+*.zip
+*.tar.gz

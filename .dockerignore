@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+web/node_modules
+web/dist
+webchat/data
+astrbot/data
+android
+shots
+dist
+**/__pycache__
+*.pyc
+*.zip
