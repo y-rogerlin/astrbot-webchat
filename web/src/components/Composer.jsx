@@ -115,7 +115,7 @@ export default function Composer({
 
   return (
     <footer
-      className="relative shrink-0 border-t border-[#E5E5E5] bg-white px-3 pb-[calc(8px_+_env(safe-area-inset-bottom))] pt-2 dark:border-[#2C2C30] dark:bg-[#1F1F23]"
+      className="relative shrink-0 border-t border-[#E5E5E5] bg-white px-3 pb-[calc(8px_+_var(--safe-bottom))] pt-2 dark:border-[#2C2C30] dark:bg-[#1F1F23]"
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
         event.preventDefault();

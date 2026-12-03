@@ -6,6 +6,7 @@ import Composer from './components/Composer';
 import SettingsSheet from './components/SettingsSheet';
 import Toast from './components/Toast';
 import Lightbox from './components/Lightbox';
+import useViewportHeight from './lib/useViewportHeight';
 
 const EMPTY_THEME = {
   background: null,
@@ -29,6 +30,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState('');
   const [lightbox, setLightbox] = useState('');
+
+  // 键盘避让：把可视区域同步到 --app-height / --app-top
+  useViewportHeight();
 
   const wsRef = useRef(null);
   const reconnectTimer = useRef(null);
@@ -263,31 +267,38 @@ export default function App() {
     }
   };
 
+  const frameClass =
+    'app-frame fixed inset-x-0 mx-auto flex w-full max-w-[480px] flex-col overflow-hidden bg-[#F2F3F5] dark:bg-[#1B1B1F] sm:border-x sm:border-[#E5E5E5] sm:dark:border-[#2C2C30]';
+
   if (authState === 'loading') {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[#F2F3F5] text-[13px] text-[#999] dark:bg-[#1B1B1F] dark:text-[#777]">
-        加载中…
+      <div className={frameClass}>
+        <div className="flex flex-1 items-center justify-center text-[13px] text-[#999] dark:text-[#777]">
+          加载中…
+        </div>
       </div>
     );
   }
 
   if (authState === 'login') {
-    return <Login onLogin={login} />;
+    return (
+      <div className={frameClass}>
+        <Login onLogin={login} />
+      </div>
+    );
   }
 
   return (
-    <div className="flex min-h-[100dvh] justify-center bg-[#F2F3F5] dark:bg-[#1B1B1F]">
-      <div className="flex h-[100dvh] w-full max-w-[480px] flex-col overflow-hidden bg-[#F2F3F5] dark:bg-[#1B1B1F] sm:border-x sm:border-[#E5E5E5] sm:dark:border-[#2C2C30]">
+    <>
+      <div className="fixed inset-0 bg-[#F2F3F5] dark:bg-[#1B1B1F]" aria-hidden="true" />
+      <div className={frameClass}>
         <ChatHeader
           bot={bot}
-          theme={theme}
           upstream={upstream}
           onOpenSettings={() => setSettingsOpen(true)}
         />
         <MessageList
           messages={messages}
-          me={me}
-          bot={bot}
           theme={theme}
           typing={typing}
           dark={dark}
@@ -318,6 +329,6 @@ export default function App() {
 
       <Toast text={toast} />
       <Lightbox url={lightbox} onClose={() => setLightbox('')} />
-    </div>
+    </>
   );
 }

@@ -44,7 +44,6 @@ function Typing({ theme }) {
 
 export default function MessageList({
   messages,
-  bot,
   theme,
   typing,
   dark,
@@ -107,6 +106,20 @@ export default function MessageList({
     });
   }, [typing]);
 
+  // 键盘弹起/收起会改变可视高度：原本贴底时继续贴底，避免最新消息被输入框盖住
+  useEffect(() => {
+    const follow = () => {
+      if (!nearBottomRef.current) return;
+      const el = scrollRef.current;
+      if (!el) return;
+      requestAnimationFrame(() => {
+        el.scrollTop = el.scrollHeight;
+      });
+    };
+    window.addEventListener('app:viewport', follow);
+    return () => window.removeEventListener('app:viewport', follow);
+  }, []);
+
   const handleScroll = (event) => {
     const el = event.currentTarget;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -135,23 +148,12 @@ export default function MessageList({
       items.push(<TimeSeparator key={'time-' + group.id} label={formatTime(group.startTime)} />);
     }
 
-    const previousSameDirection =
-      previousGroup && previousGroup.direction === group.direction
-        ? previousGroup
-        : null;
-    const showMetaTime =
-      !previousSameDirection ||
-      newDay ||
-      group.startTime - previousSameDirection.endTime >= 10 * 60;
-
     items.push(
       <MessageGroup
         key={group.id}
         group={group}
         isMe={group.direction === 'user'}
-        botName={bot.name || 'AstrBot'}
         theme={theme}
-        showMetaTime={showMetaTime}
         onQuote={onQuote}
         onLightbox={onLightbox}
         onRetry={onRetry}
@@ -163,7 +165,7 @@ export default function MessageList({
   }
 
   return (
-    <div className="relative flex-1 overflow-hidden bg-[#F2F3F5] dark:bg-[#1B1B1F]">
+    <div className="relative min-h-0 flex-1 overflow-hidden bg-[#F2F3F5] dark:bg-[#1B1B1F]">
       {theme.background ? (
         <div
           className="pointer-events-none absolute inset-0 bg-cover bg-center"

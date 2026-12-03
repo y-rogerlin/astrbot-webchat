@@ -128,11 +128,11 @@ export default function SettingsSheet({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-black/30"
+      className="app-overlay fixed inset-x-0 z-40 flex items-end justify-center bg-black/30"
       onClick={onClose}
     >
       <div
-        className="max-h-[88dvh] w-full max-w-[480px] overflow-y-auto rounded-t-2xl border-t border-[#E5E5E5] bg-white px-4 pb-[calc(16px_+_env(safe-area-inset-bottom))] pt-2 dark:border-[#2C2C30] dark:bg-[#1F1F23]"
+        className="app-sheet w-full max-w-[480px] overflow-y-auto rounded-t-2xl border-t border-[#E5E5E5] bg-white px-4 pb-[calc(16px_+_var(--safe-bottom))] pt-2 dark:border-[#2C2C30] dark:bg-[#1F1F23]"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mx-auto mb-2 h-1 w-9 rounded-full bg-[#E5E5E5] dark:bg-[#3A3A3F]" />

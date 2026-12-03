@@ -1,13 +1,12 @@
 import Avatar from './Avatar';
 import MessageBlock from './MessageBlock';
-import { formatTime } from '../lib/format';
 
+// 发送人昵称与气泡上方的时间只做视觉隐藏：消息数据（direction / sender / time）
+// 仍完整保存在 store 与前端 messages 中，需要时可直接恢复这一行。
 export default function MessageGroup({
   group,
   isMe,
-  botName,
   theme,
-  showMetaTime,
   onQuote,
   onLightbox,
   onRetry,
@@ -21,13 +20,6 @@ export default function MessageGroup({
 
   return (
     <div className="mt-2">
-      {!isMe ? (
-        <div className="mb-1 ml-[44px] text-[11px] leading-4 text-[#999] dark:text-[#888]">
-          {botName}
-          {showMetaTime ? ' · ' + formatTime(group.startTime) : ''}
-        </div>
-      ) : null}
-
       <div className={['flex items-start gap-2', isMe ? 'flex-row-reverse' : ''].join(' ')}>
         <Avatar
           url={isMe ? theme.user_avatar : theme.bot_avatar}

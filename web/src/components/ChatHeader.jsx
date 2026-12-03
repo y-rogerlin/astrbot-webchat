@@ -1,9 +1,6 @@
-import Avatar from './Avatar';
-
-export default function ChatHeader({ bot, theme, upstream, onOpenSettings }) {
+export default function ChatHeader({ bot, upstream, onOpenSettings }) {
   return (
     <header className="flex h-[52px] shrink-0 items-center gap-2.5 border-b border-[#E5E5E5] bg-white px-4 dark:border-[#2C2C30] dark:bg-[#1F1F23]">
-      <Avatar url={theme.bot_avatar} fallback="A" size="sm" tone="bot" />
       <div className="flex min-w-0 items-baseline gap-1.5">
         <button
           type="button"

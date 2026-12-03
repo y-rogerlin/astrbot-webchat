@@ -4,10 +4,37 @@
 
 :root {
   color-scheme: light;
+  /* 可视区域高度/偏移，由 useViewportHeight 实时写入；无 JS 或老内核时退回 100vh */
+  --app-height: 100dvh;
+  --app-top: 0px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-html.dark {
-  color-scheme: dark;
+html.kb-open {
+  /* 键盘弹出时底部安全区已被键盘覆盖，清掉留白免得输入框悬空 */
+  --safe-bottom: 0px;
+}
+
+/* 聊天壳：跟随可视区域，键盘弹起时收缩，输入框自然顶到键盘上方。
+   每处都写两遍做渐进增强：老 WebView 不认 var()/dvh 时保留上一行的 100vh。 */
+.app-frame {
+  height: 100vh;
+  height: var(--app-height, 100dvh);
+  top: 0;
+  top: var(--app-top, 0px);
+}
+
+/* 设置面板等浮层同样贴住可视区域，避免被键盘盖住 */
+.app-overlay {
+  height: 100vh;
+  height: var(--app-height, 100dvh);
+  top: 0;
+  top: var(--app-top, 0px);
+}
+
+.app-sheet {
+  max-height: 88vh;
+  max-height: calc(var(--app-height, 100dvh) * 0.88);
 }
 
 html,
@@ -18,6 +45,11 @@ body,
 
 body {
   margin: 0;
+  /* 锁死页面滚动：iOS 键盘弹起时不再把整个页面顶飞，也不会残留滚动偏移 */
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
   background: #f2f3f5;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
