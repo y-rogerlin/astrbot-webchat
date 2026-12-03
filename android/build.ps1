@@ -45,7 +45,7 @@ Write-Host "=== aapt2 compile ==="
 if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 
 Write-Host "=== aapt2 link ==="
-& (Join-Path $buildTools "aapt2.exe") link -o (Join-Path $build "app-unsigned.apk") -I $androidJar --manifest (Join-Path $root "AndroidManifest.xml") --java (Join-Path $build "gen") --min-sdk-version 23 --target-sdk-version 34 --version-code 1 --version-name "1.0.0" --custom-package com.astrbot.chat (Join-Path $build "res.zip") --auto-add-overlay
+& (Join-Path $buildTools "aapt2.exe") link -o (Join-Path $build "app-unsigned.apk") -I $androidJar --manifest (Join-Path $root "AndroidManifest.xml") --java (Join-Path $build "gen") --min-sdk-version 23 --target-sdk-version 34 --version-code 2 --version-name "1.0.1" --custom-package com.astrbot.chat (Join-Path $build "res.zip") --auto-add-overlay
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 Write-Host "=== javac ==="

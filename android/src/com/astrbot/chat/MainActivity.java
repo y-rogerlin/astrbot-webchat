@@ -2,18 +2,22 @@ package com.astrbot.chat;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -24,6 +28,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -32,6 +37,8 @@ import android.widget.Toast;
 
 public class MainActivity extends Activity {
     private static final int REQ_FILE_CHOOSER = 1001;
+    private static final String PREFS_NAME = "webchat";
+    private static final String PREF_SERVER_URL = "server_url";
 
     private String homeUrl;
     private String homeHost;
@@ -39,20 +46,14 @@ public class MainActivity extends Activity {
     private ProgressBar progressBar;
     private LinearLayout errorView;
     private ValueCallback<Uri[]> filePathCallback;
+    private SharedPreferences prefs;
+    private AlertDialog serverDialog;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        homeUrl = getString(R.string.server_url).trim();
-        if (!homeUrl.startsWith("http://") && !homeUrl.startsWith("https://")) {
-            homeUrl = "http://" + homeUrl;
-        }
-        Uri parsedHome = Uri.parse(homeUrl);
-        homeHost = parsedHome.getHost();
-        if (homeHost == null) {
-            homeHost = "";
-        }
+        prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         Window window = getWindow();
         window.setStatusBarColor(0xFFF2F3F5);
         window.setNavigationBarColor(0xFFFFFFFF);
@@ -183,7 +184,98 @@ public class MainActivity extends Activity {
         ));
 
         setContentView(root);
+        String savedUrl = prefs.getString(PREF_SERVER_URL, "").trim();
+        if (savedUrl.isEmpty()) {
+            showServerDialog(true);
+        } else {
+            loadServer(savedUrl);
+        }
+    }
+
+    private String normalizeServerUrl(String input) {
+        if (input == null) return null;
+        String value = input.trim();
+        if (value.isEmpty()) return null;
+        if (!value.startsWith("http://") && !value.startsWith("https://")) {
+            value = "http://" + value;
+        }
+        Uri uri = Uri.parse(value);
+        String host = uri.getHost();
+        if (host == null || host.trim().isEmpty()) return null;
+        return value;
+    }
+
+    private void loadServer(String url) {
+        String normalized = normalizeServerUrl(url);
+        if (normalized == null) {
+            showServerDialog(false);
+            return;
+        }
+        homeUrl = normalized;
+        Uri parsed = Uri.parse(homeUrl);
+        homeHost = parsed.getHost() == null ? "" : parsed.getHost();
+        hideError();
         webView.loadUrl(homeUrl);
+    }
+
+    private void showServerDialog(boolean firstRun) {
+        if (serverDialog != null && serverDialog.isShowing()) return;
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(24), dp(8), dp(24), 0);
+
+        TextView label = new TextView(this);
+        label.setText("服务器地址");
+        label.setTextColor(0xFF1F2329);
+        label.setTextSize(13);
+
+        EditText input = new EditText(this);
+        input.setHint("https://chat.example.com/");
+        input.setHintTextColor(0xFF999999);
+        input.setTextColor(0xFF1F2329);
+        input.setTextSize(15);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setText(prefs.getString(PREF_SERVER_URL, ""));
+        input.setSelection(input.getText().length());
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        inputParams.topMargin = dp(8);
+        container.addView(label);
+        container.addView(input, inputParams);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(firstRun ? "连接你的服务器" : "修改服务器地址")
+                .setMessage("输入已部署 AstrBot WebChat 的地址")
+                .setView(container)
+                .setPositiveButton("连接", null)
+                .setNegativeButton(firstRun ? "退出" : "取消", (dialog, which) -> {
+                    if (firstRun) finish();
+                });
+        builder.setCancelable(!firstRun);
+        serverDialog = builder.create();
+        serverDialog.setOnShowListener(dialog -> {
+            serverDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String normalized = normalizeServerUrl(input.getText().toString());
+                if (normalized == null) {
+                    input.setError("请输入有效的 http:// 或 https:// 地址");
+                    return;
+                }
+                prefs.edit().putString(PREF_SERVER_URL, normalized).apply();
+                serverDialog.dismiss();
+                loadServer(normalized);
+            });
+            input.requestFocus();
+            if (serverDialog.getWindow() != null) {
+                serverDialog.getWindow().setSoftInputMode(
+                        WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                );
+            }
+        });
+        serverDialog.show();
     }
 
     private boolean handleUri(Uri uri) {
@@ -240,12 +332,28 @@ public class MainActivity extends Activity {
         retry.setLayoutParams(buttonParams);
         retry.setOnClickListener(v -> {
             hideError();
-            webView.loadUrl(homeUrl);
+            if (homeUrl == null || homeUrl.isEmpty()) {
+                showServerDialog(false);
+            } else {
+                webView.loadUrl(homeUrl);
+            }
         });
+
+        Button changeServer = new Button(this);
+        changeServer.setText("修改服务器地址");
+        changeServer.setTextColor(0xFF12B7F5);
+        changeServer.setTextSize(13);
+        changeServer.setAllCaps(false);
+        changeServer.setBackgroundColor(Color.TRANSPARENT);
+        LinearLayout.LayoutParams changeParams = new LinearLayout.LayoutParams(dp(160), dp(40));
+        changeParams.topMargin = dp(2);
+        changeServer.setLayoutParams(changeParams);
+        changeServer.setOnClickListener(v -> showServerDialog(false));
 
         layout.addView(title);
         layout.addView(hint, hintParams);
         layout.addView(retry, buttonParams);
+        layout.addView(changeServer, changeParams);
         return layout;
     }
 
@@ -287,6 +395,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setDarkMode(boolean dark) {
             runOnUiThread(() -> setLightBars(dark));
+        }
+
+        @JavascriptInterface
+        public void openServerSettings() {
+            runOnUiThread(() -> showServerDialog(false));
         }
     }
 

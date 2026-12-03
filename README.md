@@ -26,7 +26,7 @@ AstrBot WebChat 是一个自托管的 AstrBot 网页聊天前端，附带可选�
 * 网页访问密码
 * 自定义聊天背景、机器人头像、我的头像
 * 可修改机器人显示名称
-* Android WebView 壳：相册选图、返回键、断网重试、深色状态栏同步
+* Android WebView 壳：首次启动填写服务器地址、相册选图、返回键、断网重试、深色状态栏同步
 
 ### 架构
 
@@ -187,19 +187,24 @@ Vite 会把 /api、/ws、/theme、/uploads 和 /astrbot-media 代理到 http://1
 
 ### Android 壳
 
-Android 目录是可选的 WebView 壳，不附带已签名 APK。
+Android 目录是可选的 WebView 壳。仓库的 release/chat.apk 提供通用安装包，首次启动会要求输入服务器地址，不会内置任何人的服务器。
 
-1. 编辑 android/res/values/strings.xml，把 server\_url 改成你的地址。
-2. 设置 ANDROID\_SDK\_ROOT、JAVA\_HOME、KEYSTORE\_PASSWORD。
-3. 运行：
+1. 安装 release/chat.apk。
+2. 首次启动输入自己的地址，例如：
 
-cd android
-       .\\build.ps1
+       https://chat.example.com/
+       http://192.168.1.10:8090/
 
+3. 连接失败时可以点“修改服务器地址”；已经连接成功但想换地址时，清除应用数据或重装即可。
+4. 自己构建：
 
-4. 安装生成的 android/chat.apk。
+       cd android
+       $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
+       $env:JAVA_HOME = "C:\Program Files\Java\jdk-17"
+       $env:KEYSTORE_PASSWORD = "replace-with-a-strong-password"
+       .\build.ps1
 
-首次构建会生成 chat-release.keystore。以后更新必须使用同一个 keystore，否则不能覆盖安装。
+   输出为 android/chat.apk。首次构建会生成 chat-release.keystore；以后更新必须使用同一个 keystore。
 
 ### 安全建议
 
@@ -235,7 +240,7 @@ It connects directly to AstrBot as a OneBot v11 reverse WebSocket client. NapCat
 * Password-protected web access
 * Custom chat background, bot avatar and user avatar
 * Editable bot display name
-* Android shell with image picker, back navigation, offline retry and dark status bar
+* Android shell with first-launch server setup, image picker, back navigation, offline retry and dark status bar
 
 ### Architecture
 
@@ -396,19 +401,24 @@ After changing the frontend, rebuild and copy it into server/app/static:
 
 ### Android Shell
 
-The android directory is an optional WebView wrapper. No signed APK is included.
+The android directory is an optional WebView wrapper. The repository provides a generic release/chat.apk whose first launch asks for a server address; no server address is compiled in.
 
-1. Edit android/res/values/strings.xml and set server\_url.
-2. Set ANDROID\_SDK\_ROOT, JAVA\_HOME and KEYSTORE\_PASSWORD.
-3. Run:
+1. Install release/chat.apk.
+2. On first launch, enter your address, for example:
 
-cd android
-       .\\build.ps1
+       https://chat.example.com/
+       http://192.168.1.10:8090/
 
+3. If the server is unreachable, use the "修改服务器地址" button. To change a working install, clear the app data or reinstall.
+4. Build it yourself:
 
-4. Install the generated android/chat.apk.
+       cd android
+       $env:ANDROID_SDK_ROOT = "C:\Android\Sdk"
+       $env:JAVA_HOME = "C:\Program Files\Java\jdk-17"
+       $env:KEYSTORE_PASSWORD = "replace-with-a-strong-password"
+       .\build.ps1
 
-The first build creates chat-release.keystore. Future versions must use the same keystore to install as an update.
+   The output is android/chat.apk. The first build creates chat-release.keystore; future versions must use the same keystore.
 
 ### Security Notes
 
