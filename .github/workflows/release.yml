@@ -12,13 +12,16 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Download tagged APK
+        run: |
+          curl -fL -o chat.apk "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}/release/chat.apk"
+          ls -l chat.apk
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release/chat.apk \
+          gh release create "$GITHUB_REF_NAME" chat.apk \
+            --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
             --notes "AstrBot WebChat Android shell. First launch asks for your server address."
