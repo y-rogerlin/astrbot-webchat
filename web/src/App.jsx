@@ -445,7 +445,7 @@ export default function App() {
   };
 
   const frameClass =
-    'app-frame fixed inset-x-0 mx-auto flex w-full max-w-[480px] flex-col overflow-hidden bg-[#F2F3F5] dark:bg-[#1B1B1F] sm:border-x sm:border-[#E5E5E5] sm:dark:border-[#2C2C30] md:max-w-[1000px] md:flex-row';
+    'app-frame fixed inset-x-0 mx-auto flex w-full max-w-[480px] flex-col overflow-hidden bg-[#F2F3F5] dark:bg-[#1B1B1F] sm:border-x sm:border-[#E5E5E5] sm:dark:border-[#2C2C30] md:max-w-[1100px] md:flex-row md:shadow-[0_0_60px_rgba(0,0,0,0.08)] lg:max-w-[1440px]';
 
   if (authState === 'loading') {
     return (
@@ -479,12 +479,13 @@ export default function App() {
           className={[
             'min-h-0 flex-col bg-white dark:bg-[#1B1B1F]',
             view === 'chat'
-              ? 'hidden md:flex md:w-[340px] md:shrink-0 md:border-r md:border-[#E5E5E5] dark:md:border-[#2C2C30]'
+              ? 'hidden md:flex md:w-[360px] md:shrink-0 md:border-r md:border-[#E5E5E5] dark:md:border-[#2C2C30] lg:w-[420px]'
               : 'flex flex-1',
           ].join(' ')}
         >
           <SessionList
             sessions={sessions}
+            theme={theme}
             onOpen={openSession}
             onCreate={() => {
               setEditorSession(null);

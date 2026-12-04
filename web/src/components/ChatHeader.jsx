@@ -1,6 +1,6 @@
 export default function ChatHeader({ bot, upstream, onBack, onOpenSettings }) {
   return (
-    <header className="flex h-[52px] shrink-0 items-center gap-1 border-b border-[#E5E5E5] bg-white pl-1 pr-3 dark:border-[#2C2C30] dark:bg-[#1F1F23]">
+    <header className="flex h-[52px] shrink-0 items-center gap-1 border-b border-[#E5E5E5] bg-white pl-1 pr-3 dark:border-[#2C2C30] dark:bg-[#1F1F23] lg:h-[56px] lg:pl-3">
       <button
         type="button"
         onClick={onBack}

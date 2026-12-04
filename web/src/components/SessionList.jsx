@@ -15,11 +15,11 @@ function listTime(timestamp) {
   return date.getMonth() + 1 + '/' + date.getDate();
 }
 
-export default function SessionList({ sessions, onOpen, onCreate }) {
+export default function SessionList({ sessions, theme, onOpen, onCreate }) {
   return (
     <>
-      <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-[#E5E5E5] bg-white px-4 dark:border-[#2C2C30] dark:bg-[#1F1F23]">
-        <h1 className="text-[17px] font-semibold text-[#1F2329] dark:text-[#F2F3F5]">
+      <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-[#E5E5E5] bg-white px-4 dark:border-[#2C2C30] dark:bg-[#1F1F23] lg:h-[56px] lg:px-5">
+        <h1 className="text-[17px] font-semibold text-[#1F2329] dark:text-[#F2F3F5] lg:text-[18px]">
           消息
         </h1>
         <button
@@ -64,11 +64,11 @@ export default function SessionList({ sessions, onOpen, onCreate }) {
                 key={session.id}
                 type="button"
                 onClick={() => onOpen(session.id)}
-                className="flex w-full items-center gap-3 border-b border-[#F0F0F2] px-4 py-3 text-left transition-colors hover:bg-[#F5F6F8] dark:border-[#26262A] dark:hover:bg-[#26262A]"
+                className="flex w-full items-center gap-3 border-b border-[#F0F0F2] px-4 py-3 text-left transition-colors hover:bg-[#F5F6F8] dark:border-[#26262A] dark:hover:bg-[#26262A] lg:gap-3.5 lg:px-5 lg:py-4"
               >
                 <div className="relative shrink-0">
                   <Avatar
-                    url={session.avatar}
+                    url={session.avatar || theme?.bot_avatar || null}
                     fallback={(session.bot_name || 'A').slice(0, 1)}
                     tone="bot"
                     size="lg"
@@ -80,15 +80,15 @@ export default function SessionList({ sessions, onOpen, onCreate }) {
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
-                    <span className="truncate text-[15px] font-medium text-[#1F2329] dark:text-[#F2F3F5]">
+                    <span className="truncate text-[15px] font-medium text-[#1F2329] dark:text-[#F2F3F5] lg:text-[16px]">
                       {session.bot_name || 'AstrBot'}
                     </span>
-                    <span className="ml-auto shrink-0 text-[11px] text-[#999] dark:text-[#888]">
+                    <span className="ml-auto shrink-0 text-[11px] text-[#999] dark:text-[#888] lg:text-[12px]">
                       {listTime(session.last?.time)}
                     </span>
                   </div>
                   <div className="mt-0.5 flex items-center gap-2">
-                    <span className="truncate text-[12px] text-[#999] dark:text-[#888]">
+                    <span className="truncate text-[12px] text-[#999] dark:text-[#888] lg:text-[13px]">
                       {preview}
                     </span>
                     {unread > 0 ? (
