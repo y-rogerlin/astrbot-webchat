@@ -4,10 +4,12 @@ import ChatHeader from './components/ChatHeader';
 import MessageList from './components/MessageList';
 import Composer from './components/Composer';
 import SettingsSheet from './components/SettingsSheet';
-import SessionSheet from './components/SessionSheet';
+import SessionList from './components/SessionList';
+import SessionEditor from './components/SessionEditor';
 import Toast from './components/Toast';
 import Lightbox from './components/Lightbox';
 import useViewportHeight from './lib/useViewportHeight';
+import { previewText } from './lib/format';
 
 const EMPTY_THEME = {
   background: null,
@@ -18,6 +20,7 @@ const EMPTY_THEME = {
 
 export default function App() {
   const [authState, setAuthState] = useState('loading');
+  const [view, setView] = useState('list');
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(0);
   const [me, setMe] = useState({ id: '', name: '网页用户' });
@@ -31,7 +34,8 @@ export default function App() {
   );
   const [quote, setQuote] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [sessionOpen, setSessionOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorSession, setEditorSession] = useState(null);
   const [toast, setToast] = useState('');
   const [lightbox, setLightbox] = useState('');
 
@@ -42,7 +46,9 @@ export default function App() {
   const reconnectTimer = useRef(null);
   const delayRef = useRef(1000);
   const toastTimer = useRef(null);
+  const readTimer = useRef(null);
   const activeRef = useRef(0);
+  const viewRef = useRef('list');
 
   const showToast = useCallback((text) => {
     if (!text) return;
@@ -56,6 +62,50 @@ export default function App() {
     setTheme((prev) => ({ ...prev, ...next }));
     if (next.bot_name) {
       setBot((prev) => ({ ...prev, name: next.bot_name }));
+    }
+  }, []);
+
+  const goTo = useCallback((next) => {
+    viewRef.current = next;
+    setView(next);
+  }, []);
+
+  const markRead = useCallback(async (id) => {
+    if (!id) return;
+    try {
+      const response = await fetch(`/api/sessions/${id}/read`, { method: 'POST' });
+      const data = await response.json().catch(() => ({}));
+      if (data.ok && Array.isArray(data.sessions)) setSessions(data.sessions);
+    } catch (error) {
+      /* 下次打开会话时会再标记 */
+    }
+  }, []);
+
+  const applySessions = useCallback((data) => {
+    if (!data) return;
+    if (Array.isArray(data.sessions)) setSessions(data.sessions);
+    const active = Number(data.active || 0);
+    if (active && active !== activeRef.current) {
+      activeRef.current = active;
+      setActiveId(active);
+      if (viewRef.current === 'chat') {
+        fetch(`/api/messages?session=${active}`, { cache: 'no-store' })
+          .then((response) => response.json())
+          .then((payload) => {
+            setMessages(Array.isArray(payload?.messages) ? payload.messages : []);
+          })
+          .catch(() => {});
+        fetch('/api/me', { cache: 'no-store' })
+          .then((response) => response.json())
+          .then((payload) => {
+            if (payload?.authenticated) {
+              setMe(payload.me || { id: '', name: '' });
+              setBot(payload.bot || { id: '', name: 'AstrBot' });
+              setUpstream(Boolean(payload.upstream));
+            }
+          })
+          .catch(() => {});
+      }
     }
   }, []);
 
@@ -93,47 +143,22 @@ export default function App() {
     };
   }, []);
 
-  // 会话列表变化后（新建/编辑/删除/切到别的会话），把身份与消息对齐
-  const applySessions = useCallback((data) => {
-    if (!data) return;
-    if (Array.isArray(data.sessions)) setSessions(data.sessions);
-    const next = Number(data.active || 0);
-    if (!next || next === activeRef.current) return;
-    activeRef.current = next;
-    setActiveId(next);
-    setTyping(false);
-    setQuote(null);
-    Promise.all([
-      fetch('/api/me', { cache: 'no-store' })
-        .then((response) => response.json())
-        .catch(() => null),
-      fetch('/api/messages?session=' + next, { cache: 'no-store' })
-        .then((response) => response.json())
-        .catch(() => null),
-    ]).then(([meData, messageData]) => {
-      if (meData && meData.authenticated) {
-        setMe(meData.me || { id: '', name: '' });
-        setBot(meData.bot || { id: '', name: 'AstrBot' });
-        setTheme({ ...EMPTY_THEME, ...(meData.theme || {}) });
-        setUpstream(Boolean(meData.upstream));
-      }
-      setMessages(Array.isArray(messageData?.messages) ? messageData.messages : []);
-    });
-  }, []);
+  // 安卓物理返回键 / 浏览器后退：从对话回到列表
+  useEffect(() => {
+    const onPop = () => goTo('list');
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [goTo]);
 
-  const activateSession = useCallback(
+  const openSession = useCallback(
     async (id) => {
-      if (id === activeRef.current) {
-        setSessionOpen(false);
-        return;
-      }
       try {
         const response = await fetch(`/api/sessions/${id}/activate`, {
           method: 'POST',
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.ok) {
-          showToast(data.error || '切换会话失败');
+          showToast(data.error || '打开会话失败');
           return;
         }
         activeRef.current = id;
@@ -144,51 +169,32 @@ export default function App() {
         setMessages(Array.isArray(data.messages) ? data.messages : []);
         setTyping(false);
         setQuote(null);
-        setSessionOpen(false);
+        setSessions((prev) =>
+          prev.map((item) => (item.id === id ? { ...item, unread: 0 } : item))
+        );
+        goTo('chat');
+        window.history.pushState({ view: 'chat' }, '');
+        markRead(id);
       } catch (error) {
-        showToast('切换会话失败，请重试');
+        showToast('打开会话失败，请重试');
       }
     },
-    [showToast]
+    [goTo, markRead, showToast]
   );
+
+  const goBack = useCallback(() => {
+    if (window.history.state && window.history.state.view === 'chat') {
+      window.history.back();
+    } else {
+      goTo('list');
+    }
+  }, [goTo]);
 
   useEffect(() => {
     if (authState !== 'chat') return undefined;
 
     let stopped = false;
     let socket = null;
-
-    const onSessionList = (payload) => {
-      if (!payload) return;
-      if (Array.isArray(payload.sessions)) {
-        setSessions(payload.sessions);
-      }
-      const next = Number(payload.active || 0);
-      if (next && next !== activeRef.current) {
-        activeRef.current = next;
-        setActiveId(next);
-        setTyping(false);
-        setQuote(null);
-        Promise.all([
-          fetch('/api/me', { cache: 'no-store' })
-            .then((response) => response.json())
-            .catch(() => null),
-          fetch('/api/messages?session=' + next, { cache: 'no-store' })
-            .then((response) => response.json())
-            .catch(() => null),
-        ]).then(([meData, messageData]) => {
-          if (meData && meData.authenticated) {
-            setMe(meData.me || { id: '', name: '' });
-            setBot(meData.bot || { id: '', name: 'AstrBot' });
-            setTheme({ ...EMPTY_THEME, ...(meData.theme || {}) });
-            setUpstream(Boolean(meData.upstream));
-          }
-          setMessages(
-            Array.isArray(messageData?.messages) ? messageData.messages : []
-          );
-        });
-      }
-    };
 
     const handleServerMessage = (payload) => {
       if (!payload || typeof payload !== 'object') return;
@@ -197,21 +203,66 @@ export default function App() {
         if (Array.isArray(payload.sessions)) setSessions(payload.sessions);
         activeRef.current = Number(payload.active || 0);
         setActiveId(activeRef.current);
-        setMessages(Array.isArray(payload.messages) ? payload.messages : []);
         if (payload.me) setMe(payload.me);
         if (payload.bot) setBot(payload.bot);
         if (payload.theme) setTheme({ ...EMPTY_THEME, ...payload.theme });
         setUpstream(Boolean(payload.upstream));
+        if (viewRef.current === 'chat') {
+          setMessages(Array.isArray(payload.messages) ? payload.messages : []);
+        }
         setTyping(Boolean(payload.typing));
         return;
       }
 
       if (payload.type === 'sessions') {
-        onSessionList(payload);
+        applySessions(payload);
         return;
       }
 
-      // 其余事件都带 session_id，只处理当前会话的
+      if (payload.type === 'theme') {
+        applyTheme(payload.theme);
+        return;
+      }
+
+      if (payload.type === 'message' && payload.message) {
+        const message = payload.message;
+        const sid = Number(payload.session_id ?? message.session_id);
+        const isActive = sid === activeRef.current;
+        setSessions((prev) =>
+          prev.map((item) => {
+            if (item.id !== sid) return item;
+            const inChat = isActive && viewRef.current === 'chat';
+            const unread = inChat
+              ? 0
+              : message.direction === 'bot'
+                ? (item.unread || 0) + 1
+                : item.unread || 0;
+            return {
+              ...item,
+              unread,
+              last: {
+                text: previewText(message.segments) || '[消息]',
+                time: message.time,
+                direction: message.direction,
+              },
+            };
+          })
+        );
+        if (isActive) {
+          setMessages((prev) =>
+            prev.some((item) => item.id === message.id) ? prev : [...prev, message]
+          );
+          if (message.direction === 'bot') {
+            setTyping(false);
+            if (viewRef.current === 'chat') {
+              clearTimeout(readTimer.current);
+              readTimer.current = setTimeout(() => markRead(sid), 800);
+            }
+          }
+        }
+        return;
+      }
+
       if (
         payload.session_id !== undefined &&
         Number(payload.session_id) !== activeRef.current
@@ -229,28 +280,12 @@ export default function App() {
         return;
       }
 
-      if (payload.type === 'message' && payload.message) {
-        const message = payload.message;
-        setMessages((prev) =>
-          prev.some((item) => item.id === message.id)
-            ? prev
-            : [...prev, message]
-        );
-        if (message.direction === 'bot') setTyping(false);
-        return;
-      }
-
       if (payload.type === 'message_status') {
         setMessages((prev) =>
           prev.map((item) =>
             item.id === payload.id ? { ...item, status: payload.status } : item
           )
         );
-        return;
-      }
-
-      if (payload.type === 'theme') {
-        applyTheme(payload.theme);
         return;
       }
 
@@ -317,7 +352,7 @@ export default function App() {
       }
       wsRef.current = null;
     };
-  }, [authState, applySessions, applyTheme, showToast]);
+  }, [authState, applySessions, applyTheme, markRead, showToast]);
 
   const login = async (password) => {
     const response = await fetch('/api/login', {
@@ -338,6 +373,7 @@ export default function App() {
     setSessions(Array.isArray(meData.sessions) ? meData.sessions : []);
     activeRef.current = Number(meData.active || 0);
     setActiveId(activeRef.current);
+    goTo('list');
     setAuthState('chat');
   };
 
@@ -353,12 +389,13 @@ export default function App() {
     setTyping(false);
     setQuote(null);
     setSettingsOpen(false);
-    setSessionOpen(false);
+    setEditorOpen(false);
     setTheme(EMPTY_THEME);
     setBot({ id: '', name: 'AstrBot' });
     setSessions([]);
     activeRef.current = 0;
     setActiveId(0);
+    goTo('list');
     if (wsRef.current) wsRef.current.close();
   };
 
@@ -428,47 +465,58 @@ export default function App() {
     );
   }
 
-  const activeSession =
-    sessions.find((item) => item.id === activeId) || sessions[0] || null;
-  const needsSetup = sessions.length === 0;
+  const activeSession = sessions.find((item) => item.id === activeId) || null;
+  const chatTheme = {
+    ...theme,
+    bot_avatar: activeSession?.avatar || theme.bot_avatar,
+  };
 
   return (
     <>
       <div className="fixed inset-0 bg-[#F2F3F5] dark:bg-[#1B1B1F]" aria-hidden="true" />
       <div className={frameClass}>
-        <ChatHeader
-          bot={bot}
-          session={activeSession}
-          upstream={upstream}
-          onOpenSessions={() => setSessionOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
-        />
-        <MessageList
-          messages={messages}
-          theme={theme}
-          typing={typing}
-          dark={dark}
-          onQuote={setQuote}
-          onLightbox={setLightbox}
-          onRetry={retry}
-        />
-        <Composer
-          onSend={send}
-          onUploadImage={uploadImage}
-          onToast={showToast}
-          quote={quote}
-          onClearQuote={() => setQuote(null)}
-        />
+        {view === 'chat' ? (
+          <>
+            <ChatHeader
+              bot={bot}
+              upstream={upstream}
+              onBack={goBack}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
+            <MessageList
+              messages={messages}
+              theme={chatTheme}
+              typing={typing}
+              dark={dark}
+              onQuote={setQuote}
+              onLightbox={setLightbox}
+              onRetry={retry}
+            />
+            <Composer
+              onSend={send}
+              onUploadImage={uploadImage}
+              onToast={showToast}
+              quote={quote}
+              onClearQuote={() => setQuote(null)}
+            />
+          </>
+        ) : (
+          <SessionList
+            sessions={sessions}
+            onOpen={openSession}
+            onCreate={() => {
+              setEditorSession(null);
+              setEditorOpen(true);
+            }}
+          />
+        )}
       </div>
 
-      <SessionSheet
-        open={sessionOpen || needsSetup}
-        firstRun={needsSetup}
-        onClose={() => setSessionOpen(false)}
-        sessions={sessions}
-        activeId={activeId}
-        onActivate={activateSession}
-        onRefresh={applySessions}
+      <SessionEditor
+        open={editorOpen}
+        session={editorSession}
+        onClose={() => setEditorOpen(false)}
+        onSaved={applySessions}
         onToast={showToast}
       />
 
@@ -481,6 +529,11 @@ export default function App() {
         onTheme={applyTheme}
         onLogout={logout}
         onToast={showToast}
+        onOpenSessionSettings={() => {
+          setSettingsOpen(false);
+          setEditorSession(activeSession);
+          setEditorOpen(true);
+        }}
       />
 
       <Toast text={toast} />

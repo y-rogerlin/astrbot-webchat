@@ -32,6 +32,7 @@ export default function SettingsSheet({
   onTheme,
   onLogout,
   onToast,
+  onOpenSessionSettings,
 }) {
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
@@ -115,12 +116,21 @@ export default function SettingsSheet({
         </div>
 
         <Section>
-          <div className="text-[13px] text-[#1F2329] dark:text-[#F2F3F5]">
-            会话与连接
-          </div>
-          <div className="mt-1 text-[11px] leading-4 text-[#999] dark:text-[#888]">
-            机器人名称、self_id、反向 WebSocket 地址都在会话里配置，点顶部标题即可切换或编辑。
-          </div>
+          <button
+            type="button"
+            onClick={onOpenSessionSettings}
+            className="flex w-full items-center justify-between text-left"
+          >
+            <div>
+              <div className="text-[14px] text-[#1F2329] dark:text-[#F2F3F5]">
+                本会话设置
+              </div>
+              <div className="mt-0.5 text-[11px] text-[#999] dark:text-[#888]">
+                名称、self_id、反向地址、token、头像
+              </div>
+            </div>
+            <span className="text-[18px] text-[#C9C9CE] dark:text-[#5A5A60]">›</span>
+          </button>
         </Section>
 
         <Section>

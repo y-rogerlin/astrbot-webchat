@@ -1,43 +1,31 @@
-export default function ChatHeader({
-  bot,
-  session,
-  upstream,
-  onOpenSessions,
-  onOpenSettings,
-}) {
+export default function ChatHeader({ bot, upstream, onBack, onOpenSettings }) {
   return (
-    <header className="flex h-[52px] shrink-0 items-center gap-2.5 border-b border-[#E5E5E5] bg-white px-4 dark:border-[#2C2C30] dark:bg-[#1F1F23]">
+    <header className="flex h-[52px] shrink-0 items-center gap-1 border-b border-[#E5E5E5] bg-white pl-1 pr-3 dark:border-[#2C2C30] dark:bg-[#1F1F23]">
       <button
         type="button"
-        onClick={onOpenSessions}
-        className="flex min-w-0 items-center gap-1.5 rounded-lg py-1 pr-1 text-left hover:bg-[#F2F3F5] dark:hover:bg-[#2C2C30]"
-        title="切换或管理会话"
+        onClick={onBack}
+        aria-label="返回会话列表"
+        className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[#333] hover:bg-[#F2F3F5] dark:text-[#DDD] dark:hover:bg-[#2C2C30]"
       >
-        <span className="max-w-[190px] truncate text-[17px] font-semibold leading-6 text-[#1F2329] dark:text-[#F2F3F5]">
-          {bot.name || 'AstrBot'}
-        </span>
         <svg
           viewBox="0 0 24 24"
-          width="14"
-          height="14"
+          width="22"
+          height="22"
           fill="none"
           stroke="currentColor"
-          strokeWidth="2.2"
+          strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="shrink-0 text-[#999] dark:text-[#888]"
         >
-          <path d="M6 9l6 6 6-6" />
+          <path d="M15 5l-7 7 7 7" />
         </svg>
-        <span className="shrink-0 text-[11px] font-normal text-[#999] dark:text-[#888]">
-          {upstream ? '在线' : '连接中'}
-        </span>
       </button>
-      {session && sessions_hint(session) ? (
-        <span className="min-w-0 truncate text-[11px] text-[#B0B0B5] dark:text-[#777]">
-          {sessions_hint(session)}
-        </span>
-      ) : null}
+      <span className="min-w-0 truncate text-[17px] font-semibold text-[#1F2329] dark:text-[#F2F3F5]">
+        {bot.name || 'AstrBot'}
+      </span>
+      <span className="ml-1.5 shrink-0 text-[11px] text-[#999] dark:text-[#888]">
+        {upstream ? '在线' : '连接中'}
+      </span>
       <button
         type="button"
         onClick={onOpenSettings}
@@ -58,11 +46,4 @@ export default function ChatHeader({
       </button>
     </header>
   );
-}
-
-/** Session name is only worth showing when it differs from the bot name. */
-function sessions_hint(session) {
-  const name = (session.name || '').trim();
-  if (!name || name === (session.bot_name || '').trim()) return '';
-  return name;
 }

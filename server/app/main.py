@@ -45,6 +45,7 @@ ALLOWED_IMAGE_TYPES = {
     "image/bmp": ".bmp",
 }
 ALLOWED_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+AVATAR_DIR = config.DATA_DIR / "avatars"
 THEME_SLOTS = {"background", "bot_avatar", "user_avatar"}
 SESSION_KEYS = (
     "name",
@@ -91,6 +92,7 @@ class AppContext:
         config.DATA_DIR.mkdir(parents=True, exist_ok=True)
         (config.DATA_DIR / "uploads").mkdir(parents=True, exist_ok=True)
         config.THEME_DIR.mkdir(parents=True, exist_ok=True)
+        AVATAR_DIR.mkdir(parents=True, exist_ok=True)
         self.store = Store(config.DATA_DIR / "webchat.db")
         self.hub = Hub()
         self.auth = Auth(config.WEBCHAT_PASSWORD, config.DATA_DIR)
@@ -191,7 +193,14 @@ class AppContext:
 
     # -------------------------------------------------------------- payload
 
-    def session_public(self, session: dict[str, Any]) -> dict[str, Any]:
+    def session_public(
+        self, session: dict[str, Any], summary: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        summary = summary or {}
+        last = summary.get("last")
+        preview = ""
+        if last:
+            preview = _preview_text(last["segments"]) or "[消息]"
         return {
             "id": session["id"],
             "name": session["name"],
@@ -200,16 +209,33 @@ class AppContext:
             "user_id": session["user_id"],
             "user_name": session["user_name"],
             "bot_name": session["bot_name"] or config.BOT_NAME,
+            "avatar": (
+                f"/session-avatar/{session['avatar']}" if session["avatar"] else None
+            ),
             "has_token": bool(session["access_token"]),
             "upstream": self.status.get(int(session["id"]), False),
+            "unread": int(summary.get("unread") or 0),
+            "last": (
+                {
+                    "text": preview,
+                    "time": last["time"],
+                    "direction": last["direction"],
+                }
+                if last
+                else None
+            ),
         }
 
     async def sessions_state(self) -> dict[str, Any]:
         sessions = await self.store.sessions()
+        summaries = await self.store.summaries()
         return {
             "type": "sessions",
             "active": await self.active_id(),
-            "sessions": [self.session_public(session) for session in sessions],
+            "sessions": [
+                self.session_public(session, summaries.get(int(session["id"])))
+                for session in sessions
+            ],
         }
 
     async def broadcast_sessions(self) -> None:
@@ -762,6 +788,28 @@ class AppContext:
         }
 
 
+def _preview_text(segments: list[dict[str, Any]]) -> str:
+    """Short one-line preview for the session list."""
+    parts: list[str] = []
+    for segment in segments or []:
+        if not isinstance(segment, dict):
+            continue
+        kind = segment.get("type")
+        if kind == "text":
+            parts.append(str(segment.get("text") or ""))
+        elif kind == "image":
+            parts.append("[图片]")
+        elif kind == "face":
+            parts.append(str(segment.get("emoji") or "[表情]"))
+        elif kind == "forward":
+            parts.append("[聊天记录]")
+        elif kind == "reply":
+            continue
+        else:
+            parts.append(str(segment.get("label") or "[消息]"))
+    return " ".join("".join(parts).split())[:40]
+
+
 def normalize_ws_url(raw: str) -> str | None:
     """Accept ``host:port``, ``ws://host:port`` or a full URL and return a ws URL."""
     value = (raw or "").strip()
@@ -1020,11 +1068,14 @@ async def session_delete(request: web.Request) -> web.StreamResponse:
         session_id = int(request.match_info.get("id", ""))
     except (TypeError, ValueError):
         return web.json_response({"ok": False, "error": "无效的会话"}, status=400)
-    if await ctx.store.session(session_id) is None:
+    session = await ctx.store.session(session_id)
+    if session is None:
         return web.json_response({"ok": False, "error": "会话不存在"}, status=404)
 
     await ctx.stop_conn(session_id)
     await ctx.store.delete_session(session_id)
+    if session.get("avatar"):
+        (AVATAR_DIR / session["avatar"]).unlink(missing_ok=True)
     remaining = await ctx.store.sessions()
     active = await ctx.active_id()
     if active == session_id or not remaining:
@@ -1059,6 +1110,106 @@ async def session_activate(request: web.Request) -> web.StreamResponse:
             "upstream": ctx.status.get(session_id, False),
             "messages": await ctx.store.recent(session_id, 200),
         }
+    )
+
+
+async def session_read(request: web.Request) -> web.StreamResponse:
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        session_id = int(request.match_info.get("id", ""))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "无效的会话"}, status=400)
+    if await ctx.store.session(session_id) is None:
+        return web.json_response({"ok": False, "error": "会话不存在"}, status=404)
+    await ctx.store.set_last_read(session_id)
+    await ctx.broadcast_sessions()
+    state = await ctx.sessions_state()
+    return web.json_response({"ok": True, **state})
+
+
+async def session_avatar(request: web.Request) -> web.StreamResponse:
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        session_id = int(request.match_info.get("id", ""))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "无效的会话"}, status=400)
+    session = await ctx.store.session(session_id)
+    if session is None:
+        return web.json_response({"ok": False, "error": "会话不存在"}, status=404)
+    if not request.content_type.startswith("multipart/"):
+        return web.json_response({"ok": False, "error": "需要上传文件"}, status=400)
+
+    reader = await request.multipart()
+    while True:
+        part = await reader.next()
+        if part is None:
+            break
+        if part.name != "file":
+            continue
+
+        content_type = (part.headers.get("Content-Type") or "").split(";")[0].lower()
+        suffix = ALLOWED_IMAGE_TYPES.get(content_type, "")
+        if not suffix:
+            suffix = Path(part.filename or "").suffix.lower()
+            if suffix == ".jpeg":
+                suffix = ".jpg"
+            if suffix not in ALLOWED_IMAGE_SUFFIXES:
+                return web.json_response(
+                    {"ok": False, "error": "仅支持 png/jpg/gif/webp/bmp 图片"},
+                    status=415,
+                )
+        name = secrets.token_hex(16) + suffix
+        target = AVATAR_DIR / name
+        size = 0
+        too_large = False
+        try:
+            with target.open("wb") as handle:
+                while True:
+                    chunk = await part.read_chunk(64 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > config.MAX_UPLOAD_MB * 1024 * 1024:
+                        too_large = True
+                        break
+                    handle.write(chunk)
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+        if too_large:
+            target.unlink(missing_ok=True)
+            return web.json_response({"ok": False, "error": "图片太大"}, status=413)
+        if size == 0:
+            target.unlink(missing_ok=True)
+            return web.json_response({"ok": False, "error": "空文件"}, status=400)
+
+        old = session.get("avatar") or ""
+        await ctx.store.set_avatar(session_id, name)
+        if old:
+            (AVATAR_DIR / old).unlink(missing_ok=True)
+        await ctx.broadcast_sessions()
+        state = await ctx.sessions_state()
+        return web.json_response({"ok": True, **state})
+
+    return web.json_response({"ok": False, "error": "没有找到文件"}, status=400)
+
+
+async def session_avatar_file(request: web.Request) -> web.StreamResponse:
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.Response(status=401)
+    name = request.match_info.get("name", "")
+    if not is_safe_image_name(name):
+        return web.Response(status=404)
+    path = AVATAR_DIR / name
+    if not path.is_file():
+        return web.Response(status=404)
+    return web.FileResponse(
+        path, headers={"Cache-Control": "private, max-age=86400"}
     )
 
 
@@ -1390,6 +1541,9 @@ def create_app() -> web.Application:
     app.router.add_put("/api/sessions/{id}", session_update)
     app.router.add_delete("/api/sessions/{id}", session_delete)
     app.router.add_post("/api/sessions/{id}/activate", session_activate)
+    app.router.add_post("/api/sessions/{id}/read", session_read)
+    app.router.add_post("/api/sessions/{id}/avatar", session_avatar)
+    app.router.add_get("/session-avatar/{name}", session_avatar_file)
     app.router.add_get("/api/messages", messages_list)
     app.router.add_post("/api/upload", upload)
     app.router.add_get("/api/theme", get_theme)

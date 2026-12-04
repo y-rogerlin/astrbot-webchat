@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id INTEGER NOT NULL,
     user_name TEXT NOT NULL DEFAULT '',
     bot_name TEXT NOT NULL DEFAULT '',
+    avatar TEXT NOT NULL DEFAULT '',
+    last_read_id INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS settings (
@@ -78,6 +80,8 @@ def _row_to_session(row: sqlite3.Row) -> dict[str, Any]:
         "user_id": row["user_id"],
         "user_name": row["user_name"] or "",
         "bot_name": row["bot_name"] or "",
+        "avatar": row["avatar"] or "",
+        "last_read_id": row["last_read_id"] or 0,
         "created_at": row["created_at"],
     }
 
@@ -114,6 +118,30 @@ class Store:
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id)"
         )
+
+        session_columns = {
+            row["name"] for row in self._conn.execute("PRAGMA table_info(sessions)")
+        }
+        if "avatar" not in session_columns:
+            self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"
+            )
+        if "last_read_id" not in session_columns:
+            self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN last_read_id INTEGER NOT NULL DEFAULT 0"
+            )
+            # Existing history is "already read": seed the watermark with the
+            # newest message per session so the upgrade does not show hundreds
+            # of unread badges.
+            self._conn.execute(
+                """
+                UPDATE sessions
+                SET last_read_id = COALESCE(
+                    (SELECT MAX(id) FROM messages WHERE messages.session_id = sessions.id),
+                    0
+                )
+                """
+            )
         self._conn.commit()
 
     def close(self) -> None:
@@ -199,6 +227,68 @@ class Store:
             )
             self._conn.commit()
             return int(cursor.rowcount or 0)
+
+    async def set_avatar(self, session_id: int, name: str) -> None:
+        async with self._lock:
+            self._conn.execute(
+                "UPDATE sessions SET avatar = ? WHERE id = ?",
+                (name, int(session_id)),
+            )
+            self._conn.commit()
+
+    async def set_last_read(self, session_id: int) -> int:
+        """Mark everything in the session as read; returns the new watermark."""
+        async with self._lock:
+            row = self._conn.execute(
+                "SELECT COALESCE(MAX(id), 0) AS top FROM messages WHERE session_id = ?",
+                (int(session_id),),
+            ).fetchone()
+            top = int(row["top"] or 0)
+            self._conn.execute(
+                "UPDATE sessions SET last_read_id = ? WHERE id = ?",
+                (top, int(session_id)),
+            )
+            self._conn.commit()
+            return top
+
+    async def summaries(self) -> dict[int, dict[str, Any]]:
+        """Last message and unread bot-message count for every session."""
+        async with self._lock:
+            last_rows = self._conn.execute(
+                """
+                SELECT m.session_id, m.id, m.direction, m.segments, m.created_at
+                FROM messages m
+                WHERE m.id IN (SELECT MAX(id) FROM messages GROUP BY session_id)
+                """
+            ).fetchall()
+            unread_rows = self._conn.execute(
+                """
+                SELECT m.session_id AS session_id, COUNT(*) AS unread
+                FROM messages m
+                JOIN sessions s ON s.id = m.session_id
+                WHERE m.direction = 'bot' AND m.id > s.last_read_id
+                GROUP BY m.session_id
+                """
+            ).fetchall()
+        summaries: dict[int, dict[str, Any]] = {}
+        for row in last_rows:
+            try:
+                segments = json.loads(row["segments"] or "[]")
+            except json.JSONDecodeError:
+                segments = []
+            summaries[int(row["session_id"])] = {
+                "last": {
+                    "id": row["id"],
+                    "direction": row["direction"],
+                    "segments": segments,
+                    "time": row["created_at"],
+                },
+                "unread": 0,
+            }
+        for row in unread_rows:
+            summaries.setdefault(int(row["session_id"]), {"last": None, "unread": 0})
+            summaries[int(row["session_id"])]["unread"] = int(row["unread"])
+        return summaries
 
     # ------------------------------------------------------------------ messages
 
