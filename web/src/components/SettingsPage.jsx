@@ -103,8 +103,16 @@ export default function SettingsPage({
 
   const submitPassword = async () => {
     if (changing) return;
-    if (next.length < 6) {
-      onToast('新密码至少 6 位');
+    const policy =
+      next.length < 8
+        ? '新密码至少 8 位'
+        : !/[a-zA-Z]/.test(next)
+          ? '新密码需要包含字母'
+          : !/[0-9]/.test(next)
+            ? '新密码需要包含数字'
+            : '';
+    if (policy) {
+      onToast(policy);
       return;
     }
     if (next !== confirm) {
@@ -258,7 +266,7 @@ export default function SettingsPage({
                 type="password"
                 value={next}
                 onChange={(event) => setNext(event.target.value)}
-                placeholder="新密码（至少 6 位）"
+                placeholder="新密码（至少 8 位，含字母和数字）"
                 autoComplete="new-password"
                 className={inputClass}
               />

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Login from './components/Login';
+import ChangePassword from './components/ChangePassword';
 import ChatHeader from './components/ChatHeader';
 import MessageList from './components/MessageList';
 import Composer from './components/Composer';
@@ -33,6 +34,9 @@ export default function App() {
   const [chatView, setChatView] = useState('list');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [version, setVersion] = useState('');
+  const [username, setUsername] = useState('webchat');
+  const [pendingPassword, setPendingPassword] = useState('');
+  const [pendingUser, setPendingUser] = useState('webchat');
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(0);
   const [me, setMe] = useState({ id: '', name: '网页用户' });
@@ -402,16 +406,7 @@ export default function App() {
     };
   }, [authState, applySessions, applyTheme, markRead, showToast]);
 
-  const login = async (password) => {
-    const response = await fetch('/api/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.ok) {
-      throw new Error(data.error || '密码错误');
-    }
+  const enterApp = useCallback(async () => {
     const meResponse = await fetch('/api/me', { cache: 'no-store' });
     const meData = await meResponse.json();
     if (!meData.authenticated) throw new Error('登录状态异常');
@@ -420,10 +415,50 @@ export default function App() {
     setTheme({ ...EMPTY_THEME, ...(meData.theme || {}) });
     setSessions(Array.isArray(meData.sessions) ? meData.sessions : []);
     setVersion(meData.version || '');
+    if (meData.username) setUsername(meData.username);
     activeRef.current = Number(meData.active || 0);
     setActiveId(activeRef.current);
     setAuthState('chat');
-  };
+  }, []);
+
+  const login = useCallback(
+    async (name, password) => {
+      const response = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: name, password }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || '用户名或密码错误');
+      }
+      if (data.must_change) {
+        setPendingPassword(password);
+        setPendingUser(name);
+        setAuthState('change-password');
+        return;
+      }
+      await enterApp();
+    },
+    [enterApp]
+  );
+
+  const completePasswordChange = useCallback(
+    async (next) => {
+      const response = await fetch('/api/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current: pendingPassword, next }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || '修改失败');
+      }
+      setPendingPassword('');
+      await enterApp();
+    },
+    [enterApp, pendingPassword]
+  );
 
   const logout = async () => {
     try {
@@ -442,6 +477,8 @@ export default function App() {
     setSessions([]);
     activeRef.current = 0;
     setActiveId(0);
+    setPendingPassword('');
+    setPendingUser('webchat');
     showConversation('list');
     navigate('/');
     if (wsRef.current) wsRef.current.close();
@@ -509,6 +546,18 @@ export default function App() {
     return (
       <div className={frameClass}>
         <Login onLogin={login} />
+      </div>
+    );
+  }
+
+  if (authState === 'change-password') {
+    return (
+      <div className={frameClass}>
+        <ChangePassword
+          username={pendingUser || username}
+          onSubmit={completePasswordChange}
+          onCancel={logout}
+        />
       </div>
     );
   }

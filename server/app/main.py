@@ -85,6 +85,17 @@ def verify_password(password: str, stored: str) -> bool:
     except Exception:
         return False
 
+
+def password_policy_error(password: str) -> str | None:
+    """Same shape as AstrBot's WebUI: at least 8 chars, letters and digits."""
+    if len(password) < 8:
+        return "密码至少 8 位"
+    if not any(ch.isalpha() for ch in password):
+        return "密码需要包含字母"
+    if not any(ch.isdigit() for ch in password):
+        return "密码需要包含数字"
+    return None
+
 ALLOWED_IMAGE_TYPES = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -143,8 +154,10 @@ class AppContext:
         AVATAR_DIR.mkdir(parents=True, exist_ok=True)
         self.store = Store(config.DATA_DIR / "webchat.db")
         self.hub = Hub()
-        self.auth = Auth(config.WEBCHAT_PASSWORD, config.DATA_DIR)
+        self.auth = Auth(config.WEBCHAT_PASSWORD or "unused", config.DATA_DIR)
         self.password_hash = ""
+        self.username = "webchat"
+        self.must_change = False
         # session id -> OneBot client / live status
         self.conns: dict[int, OneBotClient] = {}
         self.status: dict[int, bool] = {}
@@ -165,6 +178,31 @@ class AppContext:
         """Create the first session from environment values on a fresh install."""
         values = await self.store.get_settings()
         self.password_hash = values.get("webchat.password_hash") or ""
+        self.username = values.get("webchat.username") or "webchat"
+        self.must_change = values.get("webchat.password_initial") == "1"
+
+        if not self.password_hash:
+            if config.WEBCHAT_PASSWORD:
+                # Existing deployment: keep the password the operator already knows.
+                self.password_hash = hash_password(config.WEBCHAT_PASSWORD)
+                self.must_change = False
+                log.info("webchat: adopted WEBCHAT_PASSWORD as the login password")
+            else:
+                initial = secrets.token_urlsafe(9)
+                self.password_hash = hash_password(initial)
+                self.must_change = True
+                log.warning("=" * 60)
+                log.warning("WebChat 首次启动，已生成初始账号：")
+                log.warning("  用户名: %s", self.username)
+                log.warning("  初始密码: %s", initial)
+                log.warning("登录后必须立即设置新密码，此密码只显示这一次。")
+                log.warning("=" * 60)
+            await self.store.set_setting("webchat.password_hash", self.password_hash)
+        await self.store.set_setting(
+            "webchat.password_initial", "1" if self.must_change else "0"
+        )
+        await self.store.set_setting("webchat.username", self.username)
+
         sessions = await self.store.sessions()
         if not sessions:
             values = await self.store.get_settings()
@@ -203,8 +241,10 @@ class AppContext:
     async def set_active(self, session_id: int) -> None:
         await self.store.set_setting("active_session", str(int(session_id)))
 
-    async def check_password(self, password: str) -> bool:
+    async def check_password(self, username: str, password: str) -> bool:
         """A password changed in the UI wins over the WEBCHAT_PASSWORD default."""
+        if not hmac.compare_digest(username.strip(), self.username):
+            return False
         if self.password_hash:
             return verify_password(password, self.password_hash)
         return hmac.compare_digest(
@@ -1023,14 +1063,15 @@ async def change_password(request: web.Request) -> web.StreamResponse:
         return web.json_response({"ok": False, "error": "请求格式错误"}, status=400)
     current = str(data.get("current") or "")
     new_password = str(data.get("next") or "")
-    if len(new_password) < 6:
-        return web.json_response(
-            {"ok": False, "error": "新密码至少 6 位"}, status=400
-        )
-    if not await ctx.check_password(current):
+    policy = password_policy_error(new_password)
+    if policy:
+        return web.json_response({"ok": False, "error": policy}, status=400)
+    if await ctx.check_password(ctx.username, current) is False:
         return web.json_response({"ok": False, "error": "当前密码错误"}, status=403)
     ctx.password_hash = hash_password(new_password)
+    ctx.must_change = False
     await ctx.store.set_setting("webchat.password_hash", ctx.password_hash)
+    await ctx.store.set_setting("webchat.password_initial", "0")
     log.info("webchat password updated")
     return web.json_response({"ok": True})
 
@@ -1060,13 +1101,20 @@ async def login(request: web.Request) -> web.StreamResponse:
         data = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "请求格式错误"}, status=400)
+    username = (
+        str(data.get("username") or "webchat").strip()
+        if isinstance(data, dict)
+        else "webchat"
+    )
     password = str(data.get("password") or "") if isinstance(data, dict) else ""
-    if not await ctx.check_password(password):
-        log.warning("login failed from %s", ip)
-        return web.json_response({"ok": False, "error": "密码错误"}, status=403)
+    if not await ctx.check_password(username, password):
+        log.warning("login failed from %s (user=%s)", ip, username)
+        return web.json_response(
+            {"ok": False, "error": "用户名或密码错误"}, status=403
+        )
     ctx.auth.reset_attempts(ip)
-    log.info("login ok from %s", ip)
-    response = web.json_response({"ok": True})
+    log.info("login ok from %s (user=%s)", ip, username)
+    response = web.json_response({"ok": True, "must_change": ctx.must_change})
     response.set_cookie(
         ctx.auth.COOKIE,
         ctx.auth.issue(),
@@ -1096,6 +1144,8 @@ async def me(request: web.Request) -> web.StreamResponse:
             "authenticated": True,
             "active": active,
             "version": APP_VERSION,
+            "username": ctx.username,
+            "must_change": ctx.must_change,
             "sessions": state["sessions"],
             "me": (
                 {"id": str(session["user_id"]), "name": session["user_name"]}

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 export default function Login({ onLogin }) {
+  const [username, setUsername] = useState('webchat');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -11,7 +12,7 @@ export default function Login({ onLogin }) {
     setBusy(true);
     setError('');
     try {
-      await onLogin(password);
+      await onLogin(username.trim() || 'webchat', password);
       setPassword('');
     } catch (err) {
       setError(err?.message || '登录失败');
@@ -33,13 +34,21 @@ export default function Login({ onLogin }) {
 
         <form onSubmit={submit}>
           <input
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            placeholder="用户名"
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            className="mt-6 h-11 w-full rounded-lg bg-[#F2F3F5] px-3 text-[14px] text-[#1F2329] outline-none placeholder:text-[#999] dark:bg-[#2C2C30] dark:text-[#F2F3F5]"
+          />
+          <input
             type="password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            placeholder="访问密码"
-            autoFocus
+            placeholder="密码"
             autoComplete="current-password"
-            className="mt-6 h-11 w-full rounded-lg bg-[#F2F3F5] px-3 text-[14px] text-[#1F2329] outline-none placeholder:text-[#999] dark:bg-[#2C2C30] dark:text-[#F2F3F5]"
+            className="mt-3 h-11 w-full rounded-lg bg-[#F2F3F5] px-3 text-[14px] text-[#1F2329] outline-none placeholder:text-[#999] dark:bg-[#2C2C30] dark:text-[#F2F3F5]"
           />
           <button
             type="submit"
@@ -52,6 +61,10 @@ export default function Login({ onLogin }) {
             {error}
           </div>
         </form>
+
+        <p className="mt-1 text-center text-[11px] leading-4 text-[#999] dark:text-[#888]">
+          首次部署的初始密码在后台日志里（docker logs astrbot-webchat），登录后需要立即修改。
+        </p>
       </div>
     </div>
   );

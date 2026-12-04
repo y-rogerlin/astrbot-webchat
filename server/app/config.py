@@ -24,7 +24,7 @@ BOT_NAME: str = os.environ.get("BOT_NAME", "AstrBot").strip() or "AstrBot"
 ONEBOT_WS_URL: str = os.environ.get("ONEBOT_WS_URL", "ws://astrbot:6199/ws").strip()
 ONEBOT_ACCESS_TOKEN: str = os.environ.get("ONEBOT_ACCESS_TOKEN", "").strip()
 
-WEBCHAT_PASSWORD: str = os.environ.get("WEBCHAT_PASSWORD", "change-me")
+WEBCHAT_PASSWORD: str = os.environ.get("WEBCHAT_PASSWORD", "").strip()
 PORT: int = _int("PORT", 8090)
 DATA_DIR: Path = Path(os.environ.get("DATA_DIR", "/data"))
 THEME_DIR: Path = DATA_DIR / "theme"
