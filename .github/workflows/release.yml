@@ -24,4 +24,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" chat.apk \
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
-            --notes "AstrBot WebChat Android shell. First launch asks for your server address."
+            --notes "WebChat Android shell. 首次启动填写服务器地址，只进入聊天页。"
