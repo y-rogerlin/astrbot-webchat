@@ -18,14 +18,14 @@ AstrBot WebChat 是一个自托管的 AstrBot 网页聊天前端，附带可选�
 
 ### 功能
 
-* 单会话、QQ 手机版风格的聊天界面
+* 多会话、QQ 手机版风格的聊天界面（每个会话独立配置 self_id、反向 WebSocket 地址与 token）
 * 浅色/深色模式
 * 文字、图片、表情、引用、@、合并转发
 * 每条消息独立气泡，不合并
 * SQLite 聊天记录
 * 网页访问密码
 * 自定义聊天背景、机器人头像、我的头像
-* 可修改机器人显示名称
+* 每个会话独立的机器人显示名与对端昵称
 * Android WebView 壳：首次启动填写服务器地址、相册选图、返回键、断网重试、深色状态栏同步
 
 ### 架构
@@ -116,7 +116,7 @@ http://YOUR\_SERVER\_IP:8090
 |PUBLIC\_BASE\_URL|http://webchat:8090|AstrBot 拉取上传图片的地址|
 |ASTRBOT\_DATA\_DIR|/astrbot-data|挂载的 AstrBot 数据目录|
 
-机器人名称、背景和头像也可以在网页设置中修改，保存在 SQLite 中，所有浏览器共享。
+环境变量只在**首次启动**时用于创建默认会话；之后所有会话都可以在网页里增删改（点顶部标题），保存后立即重连，不需要重建容器。换网段时只改会话的地址即可。
 
 ### Docker 镜像
 
@@ -190,7 +190,7 @@ Vite 会把 /api、/ws、/theme、/uploads 和 /astrbot-media 代理到 http://1
 Android 目录是可选的 WebView 壳。仓库的 release/chat.apk 提供通用安装包，首次启动会要求输入服务器地址，不会内置任何人的服务器。
 
 1. 安装 release/chat.apk。
-2. 首次启动输入自己的地址，例如：
+2. 首次启动填写主机、端口（默认 8090）和路径（一般留空），例如：
 
        https://chat.example.com/
        http://192.168.1.10:8090/
@@ -232,14 +232,14 @@ It connects directly to AstrBot as a OneBot v11 reverse WebSocket client. NapCat
 
 ### Features
 
-* Single-conversation, QQ-mobile-inspired chat UI
+* Multi-session, QQ-mobile-inspired chat UI (each session has its own self_id, reverse-WebSocket endpoint and token)
 * Light and dark mode
 * Text, images, emoji, reply, @ and merged-forward messages
 * One bubble per message, no grouping
 * SQLite chat history
 * Password-protected web access
 * Custom chat background, bot avatar and user avatar
-* Editable bot display name
+* Per-session bot display name and peer nickname
 * Android shell with first-launch server setup, image picker, back navigation, offline retry and dark status bar
 
 ### Architecture
@@ -330,7 +330,7 @@ http://YOUR\_SERVER\_IP:8090
 |PUBLIC\_BASE\_URL|http://webchat:8090|URL AstrBot uses to fetch uploaded images|
 |ASTRBOT\_DATA\_DIR|/astrbot-data|Mounted AstrBot data directory|
 
-The bot name, background and avatars can also be changed in the web settings. They are stored in SQLite and shared by all browsers.
+Environment variables are only used on the **first start** to create the default session. After that, every session can be added, edited or deleted in the web UI (tap the title bar); changes reconnect immediately and do not need a container rebuild. When the network segment changes, just edit the session address.
 
 ### Docker Image
 
@@ -404,7 +404,7 @@ After changing the frontend, rebuild and copy it into server/app/static:
 The android directory is an optional WebView wrapper. The repository provides a generic release/chat.apk whose first launch asks for a server address; no server address is compiled in.
 
 1. Install release/chat.apk.
-2. On first launch, enter your address, for example:
+2. On first launch enter host, port (default 8090) and path (usually empty), for example:
 
        https://chat.example.com/
        http://192.168.1.10:8090/

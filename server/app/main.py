@@ -1,7 +1,8 @@
 """AstrBot web chat backend.
 
-Runs an HTTP + WebSocket server for the browser and acts as a OneBot v11
-reverse-WebSocket client for AstrBot's aiocqhttp adapter.
+Runs an HTTP + WebSocket server for the browser and acts as one or more OneBot
+v11 reverse-WebSocket clients for AstrBot's aiocqhttp adapter.  Every "session"
+owns its own bot identity (self_id), endpoint and peer user, and its own history.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urlunparse
 
 from aiohttp import WSMsgType, web
 
@@ -45,6 +46,16 @@ ALLOWED_IMAGE_TYPES = {
 }
 ALLOWED_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 THEME_SLOTS = {"background", "bot_avatar", "user_avatar"}
+SESSION_KEYS = (
+    "name",
+    "self_id",
+    "ws_url",
+    "access_token",
+    "user_id",
+    "user_name",
+    "bot_name",
+)
+CONNECTION_KEYS = ("ws_url", "self_id", "access_token")
 
 
 class Hub:
@@ -83,15 +94,11 @@ class AppContext:
         self.store = Store(config.DATA_DIR / "webchat.db")
         self.hub = Hub()
         self.auth = Auth(config.WEBCHAT_PASSWORD, config.DATA_DIR)
-        self.onebot = OneBotClient(
-            config.ONEBOT_WS_URL,
-            config.SELF_ID,
-            config.ONEBOT_ACCESS_TOKEN,
-            self.handle_action,
-            self.on_upstream_status,
-        )
+        # session id -> OneBot client / live status
+        self.conns: dict[int, OneBotClient] = {}
+        self.status: dict[int, bool] = {}
+        self.typing_tasks: dict[int, asyncio.Task[None]] = {}
         self._id_seq = itertools.count(int(time.time() * 1000) % 1_000_000_000)
-        self._typing_task: asyncio.Task[None] | None = None
 
     def next_message_id(self) -> int:
         value = next(self._id_seq)
@@ -100,24 +107,141 @@ class AppContext:
             value = next(self._id_seq)
         return value
 
-    async def on_upstream_status(self, connected: bool) -> None:
-        log.info("AstrBot upstream %s", "connected" if connected else "disconnected")
-        await self.hub.broadcast({"type": "status", "upstream": connected})
+    # ------------------------------------------------------------- bootstrap
+
+    async def bootstrap(self) -> None:
+        """Create the first session from environment values on a fresh install."""
+        sessions = await self.store.sessions()
+        if not sessions:
+            values = await self.store.get_settings()
+            bot_name = (values.get("bot.name") or "").strip() or config.BOT_NAME
+            session_id = await self.store.create_session(
+                name=(config.USER_NAME or "").strip() or "默认会话",
+                self_id=config.SELF_ID,
+                ws_url=config.ONEBOT_WS_URL,
+                access_token=config.ONEBOT_ACCESS_TOKEN,
+                user_id=config.USER_ID,
+                user_name=config.USER_NAME,
+                bot_name=bot_name,
+            )
+            adopted = await self.store.adopt_messages(session_id)
+            log.info(
+                "created bootstrap session %s from environment (%s old messages adopted)",
+                session_id,
+                adopted,
+            )
+            sessions = await self.store.sessions()
+        for session in sessions:
+            await self.start_conn(session)
+
+    async def active_id(self) -> int:
+        sessions = await self.store.sessions()
+        ids = [session["id"] for session in sessions]
+        if not ids:
+            return 0
+        values = await self.store.get_settings()
+        try:
+            session_id = int(values.get("active_session") or 0)
+        except (TypeError, ValueError):
+            session_id = 0
+        return session_id if session_id in ids else ids[0]
+
+    async def set_active(self, session_id: int) -> None:
+        await self.store.set_setting("active_session", str(int(session_id)))
+
+    # ------------------------------------------------------------ connection
+
+    async def start_conn(self, session: dict[str, Any]) -> None:
+        session_id = int(session["id"])
+        if session_id in self.conns:
+            return
+        client = OneBotClient(
+            session["ws_url"],
+            int(session["self_id"]),
+            session["access_token"],
+            lambda action, params, sid=session_id: self.handle_action(sid, action, params),
+            lambda connected, sid=session_id: self.on_status(sid, connected),
+        )
+        self.conns[session_id] = client
+        self.status.setdefault(session_id, False)
+        await client.start()
+
+    async def stop_conn(self, session_id: int) -> None:
+        session_id = int(session_id)
+        client = self.conns.pop(session_id, None)
+        self.status[session_id] = False
+        if client is not None:
+            await client.stop()
+
+    async def restart_conn(self, session: dict[str, Any]) -> None:
+        await self.stop_conn(int(session["id"]))
+        await self.start_conn(session)
+
+    async def on_status(self, session_id: int, connected: bool) -> None:
+        session_id = int(session_id)
+        self.status[session_id] = connected
+        log.info(
+            "session %s upstream %s",
+            session_id,
+            "connected" if connected else "disconnected",
+        )
+        await self.hub.broadcast(
+            {"type": "status", "session_id": session_id, "upstream": connected}
+        )
+
+    # -------------------------------------------------------------- payload
+
+    def session_public(self, session: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": session["id"],
+            "name": session["name"],
+            "self_id": session["self_id"],
+            "ws_url": session["ws_url"],
+            "user_id": session["user_id"],
+            "user_name": session["user_name"],
+            "bot_name": session["bot_name"] or config.BOT_NAME,
+            "has_token": bool(session["access_token"]),
+            "upstream": self.status.get(int(session["id"]), False),
+        }
+
+    async def sessions_state(self) -> dict[str, Any]:
+        sessions = await self.store.sessions()
+        return {
+            "type": "sessions",
+            "active": await self.active_id(),
+            "sessions": [self.session_public(session) for session in sessions],
+        }
+
+    async def broadcast_sessions(self) -> None:
+        await self.hub.broadcast(await self.sessions_state())
 
     async def init_payload(self) -> dict[str, Any]:
+        active = await self.active_id()
+        session = await self.store.session(active) if active else None
+        messages = await self.store.recent(active, 200) if active else []
+        state = await self.sessions_state()
         return {
             "type": "init",
-            "messages": await self.store.recent(200),
-            "me": {"id": str(config.USER_ID), "name": config.USER_NAME},
-            "bot": {"id": str(config.SELF_ID), "name": await self.bot_display_name()},
-            "upstream": self.onebot.connected,
+            "active": active,
+            "sessions": state["sessions"],
+            "messages": messages,
+            "me": (
+                {"id": str(session["user_id"]), "name": session["user_name"]}
+                if session
+                else {"id": "", "name": ""}
+            ),
+            "bot": (
+                {
+                    "id": str(session["self_id"]),
+                    "name": session["bot_name"] or config.BOT_NAME,
+                }
+                if session
+                else {"id": "", "name": ""}
+            ),
+            "upstream": self.status.get(active, False),
             "typing": False,
             "theme": await self.theme_payload(),
         }
-
-    async def bot_display_name(self) -> str:
-        values = await self.store.get_settings()
-        return (values.get("bot.name") or "").strip() or config.BOT_NAME
 
     async def theme_payload(self) -> dict[str, str | None]:
         values = await self.store.get_settings()
@@ -125,7 +249,8 @@ class AppContext:
         for slot in ("background", "bot_avatar", "user_avatar"):
             name = values.get(f"theme.{slot}")
             theme[slot] = f"/theme/{name}" if name else None
-        theme["bot_name"] = (values.get("bot.name") or "").strip() or config.BOT_NAME
+        session = await self.store.session(await self.active_id())
+        theme["bot_name"] = (session or {}).get("bot_name") or config.BOT_NAME
         return theme
 
     async def broadcast_theme(self) -> None:
@@ -133,26 +258,53 @@ class AppContext:
             {"type": "theme", "theme": await self.theme_payload()}
         )
 
-    async def set_typing(self, value: bool, timeout: float | None = None) -> None:
-        if self._typing_task is not None:
-            self._typing_task.cancel()
-            self._typing_task = None
-        await self.hub.broadcast({"type": "typing", "value": value})
+    # ---------------------------------------------------------------- typing
+
+    async def set_typing(
+        self, session_id: int, value: bool, timeout: float | None = None
+    ) -> None:
+        session_id = int(session_id)
+        task = self.typing_tasks.pop(session_id, None)
+        if task is not None:
+            task.cancel()
+        await self.hub.broadcast(
+            {"type": "typing", "session_id": session_id, "value": value}
+        )
         if value and timeout:
-            self._typing_task = asyncio.create_task(
-                self._typing_off_after(timeout), name="typing-off"
+            self.typing_tasks[session_id] = asyncio.create_task(
+                self._typing_off_after(session_id, timeout),
+                name=f"typing-off-{session_id}",
             )
 
-    async def _typing_off_after(self, timeout: float) -> None:
+    async def _typing_off_after(self, session_id: int, timeout: float) -> None:
         try:
             await asyncio.sleep(timeout)
-            await self.hub.broadcast({"type": "typing", "value": False})
+            await self.hub.broadcast(
+                {"type": "typing", "session_id": int(session_id), "value": False}
+            )
         except asyncio.CancelledError:
             raise
+
+    # ------------------------------------------------------------ web -> bot
+
+    async def resolve_session(self, raw: Any) -> dict[str, Any] | None:
+        try:
+            session_id = int(raw)
+        except (TypeError, ValueError):
+            session_id = 0
+        if session_id <= 0:
+            session_id = await self.active_id()
+        return await self.store.session(session_id) if session_id else None
 
     async def handle_web_send(
         self, data: dict[str, Any], ws: web.WebSocketResponse
     ) -> None:
+        session = await self.resolve_session(data.get("session_id"))
+        if session is None:
+            await ws.send_json({"type": "error", "message": "会话不存在，请先新建会话"})
+            return
+        session_id = int(session["id"])
+
         raw_text = data.get("text")
         text = str(raw_text) if isinstance(raw_text, str) else ""
         text = text.strip()
@@ -176,7 +328,7 @@ class AppContext:
         quote_id = str(data.get("quote_id") or "").strip()
         quote_message = None
         if quote_id:
-            quote_message = await self.store.get_by_onebot_id(quote_id)
+            quote_message = await self.store.get_by_onebot_id(session_id, quote_id)
             if quote_message is None:
                 quote_id = ""
 
@@ -232,15 +384,15 @@ class AppContext:
             "message_type": "private",
             "sub_type": "friend",
             "time": int(time.time()),
-            "self_id": config.SELF_ID,
-            "user_id": config.USER_ID,
+            "self_id": int(session["self_id"]),
+            "user_id": int(session["user_id"]),
             "message_id": message_id,
             "message": onebot_segments,
             "raw_message": flatten_text(ui_segments),
             "font": 0,
             "sender": {
-                "user_id": config.USER_ID,
-                "nickname": config.USER_NAME,
+                "user_id": int(session["user_id"]),
+                "nickname": session["user_name"],
                 "card": "",
                 "role": "member",
             },
@@ -248,29 +400,50 @@ class AppContext:
         }
 
         message = await self.store.add(
+            session_id=session_id,
             direction="user",
-            sender_id=str(config.USER_ID),
-            sender_name=config.USER_NAME,
+            sender_id=str(session["user_id"]),
+            sender_name=session["user_name"],
             segments=ui_segments,
             onebot_message_id=str(message_id),
             onebot_event=json.dumps(event, ensure_ascii=False),
             status="sending",
         )
-        await self.hub.broadcast({"type": "message", "message": message})
-        await self.set_typing(True, timeout=90)
+        await self.hub.broadcast(
+            {"type": "message", "session_id": session_id, "message": message}
+        )
+        await self.set_typing(session_id, True, timeout=90)
+
+        client = self.conns.get(session_id)
+        if client is None:
+            await self.store.update_status(message["id"], "failed")
+            await self.hub.broadcast(
+                {
+                    "type": "message_status",
+                    "session_id": session_id,
+                    "id": message["id"],
+                    "status": "failed",
+                }
+            )
+            await self.set_typing(session_id, False)
+            await ws.send_json(
+                {"type": "error", "message": "该会话未连接 AstrBot，消息发送失败"}
+            )
+            return
 
         try:
-            await self.onebot.send_event(event)
+            await client.send_event(event)
         except Exception:
             await self.store.update_status(message["id"], "failed")
             await self.hub.broadcast(
                 {
                     "type": "message_status",
+                    "session_id": session_id,
                     "id": message["id"],
                     "status": "failed",
                 }
             )
-            await self.set_typing(False)
+            await self.set_typing(session_id, False)
             await ws.send_json(
                 {
                     "type": "error",
@@ -281,7 +454,12 @@ class AppContext:
 
         await self.store.update_status(message["id"], "sent")
         await self.hub.broadcast(
-            {"type": "message_status", "id": message["id"], "status": "sent"}
+            {
+                "type": "message_status",
+                "session_id": session_id,
+                "id": message["id"],
+                "status": "sent",
+            }
         )
 
     async def handle_web_retry(
@@ -298,20 +476,35 @@ class AppContext:
             or message["status"] == "sent"
         ):
             return
+        session_id = int(message["session_id"])
         event = message.get("onebot_event")
         if not isinstance(event, dict):
+            return
+        client = self.conns.get(session_id)
+        if client is None:
+            await ws.send_json({"type": "error", "message": "该会话未连接 AstrBot，重发失败"})
             return
 
         await self.store.update_status(local_id, "sending")
         await self.hub.broadcast(
-            {"type": "message_status", "id": local_id, "status": "sending"}
+            {
+                "type": "message_status",
+                "session_id": session_id,
+                "id": local_id,
+                "status": "sending",
+            }
         )
         try:
-            await self.onebot.send_event(event)
+            await client.send_event(event)
         except Exception:
             await self.store.update_status(local_id, "failed")
             await self.hub.broadcast(
-                {"type": "message_status", "id": local_id, "status": "failed"}
+                {
+                    "type": "message_status",
+                    "session_id": session_id,
+                    "id": local_id,
+                    "status": "failed",
+                }
             )
             await ws.send_json(
                 {"type": "error", "message": "AstrBot 仍未连接，重发失败"}
@@ -319,12 +512,24 @@ class AppContext:
             return
         await self.store.update_status(local_id, "sent")
         await self.hub.broadcast(
-            {"type": "message_status", "id": local_id, "status": "sent"}
+            {
+                "type": "message_status",
+                "session_id": session_id,
+                "id": local_id,
+                "status": "sent",
+            }
         )
 
+    # ------------------------------------------------------------ bot -> web
+
     async def handle_action(
-        self, action: str, params: dict[str, Any]
+        self, session_id: int, action: str, params: dict[str, Any]
     ) -> Any:
+        session = await self.store.session(int(session_id))
+        if session is None:
+            raise ValueError(f"session {session_id} no longer exists")
+        bot_name = session["bot_name"] or config.BOT_NAME
+
         if action in ("send_private_msg", "send_msg"):
             if action == "send_msg" and params.get("message_type") == "group":
                 log.info("Ignoring group send_msg from AstrBot")
@@ -332,29 +537,34 @@ class AppContext:
 
             segments = normalize_message(params.get("message"))
             if not segments:
-                await self.set_typing(False)
+                await self.set_typing(session_id, False)
                 return {"message_id": self.next_message_id()}
             self.localize_images(segments)
 
             for segment in segments:
                 if segment.get("type") == "reply" and segment.get("id"):
-                    quoted = await self.store.get_by_onebot_id(str(segment["id"]))
+                    quoted = await self.store.get_by_onebot_id(
+                        session_id, str(segment["id"])
+                    )
                     if quoted is not None:
                         segment["text"] = flatten_text(quoted["segments"])
                         segment["sender"] = quoted["sender"]["name"]
 
             message_id = self.next_message_id()
             message = await self.store.add(
+                session_id=session_id,
                 direction="bot",
-                sender_id=str(config.SELF_ID),
-                sender_name=await self.bot_display_name(),
+                sender_id=str(session["self_id"]),
+                sender_name=bot_name,
                 segments=segments,
                 onebot_message_id=str(message_id),
                 onebot_event=None,
                 status="sent",
             )
-            await self.hub.broadcast({"type": "message", "message": message})
-            await self.set_typing(False)
+            await self.hub.broadcast(
+                {"type": "message", "session_id": session_id, "message": message}
+            )
+            await self.set_typing(session_id, False)
             return {"message_id": message_id}
 
         if action in ("send_private_forward_msg", "send_group_forward_msg"):
@@ -387,50 +597,52 @@ class AppContext:
             ]
             message_id = self.next_message_id()
             message = await self.store.add(
+                session_id=session_id,
                 direction="bot",
-                sender_id=str(config.SELF_ID),
-                sender_name=await self.bot_display_name(),
+                sender_id=str(session["self_id"]),
+                sender_name=bot_name,
                 segments=segments,
                 onebot_message_id=str(message_id),
                 onebot_event=None,
                 status="sent",
             )
-            await self.hub.broadcast({"type": "message", "message": message})
-            await self.set_typing(False)
+            await self.hub.broadcast(
+                {"type": "message", "session_id": session_id, "message": message}
+            )
+            await self.set_typing(session_id, False)
             return {"message_id": message_id}
 
         if action == "get_msg":
             message_id = str(params.get("message_id") or "")
-            quoted = await self.store.get_by_onebot_id(message_id)
+            quoted = await self.store.get_by_onebot_id(session_id, message_id)
             if quoted is None:
                 raise ValueError(f"message {message_id} not found")
-            return self._build_event(quoted)
+            return self._build_event(quoted, session)
 
         if action == "get_login_info":
             return {
-                "user_id": config.SELF_ID,
-                "nickname": await self.bot_display_name(),
+                "user_id": int(session["self_id"]),
+                "nickname": bot_name,
             }
 
         if action == "get_status":
-            return {
-                "online": self.onebot.connected,
-                "good": self.onebot.connected,
-            }
+            client = self.conns.get(int(session_id))
+            online = bool(client and client.connected)
+            return {"online": online, "good": online}
 
         if action == "get_version_info":
             return {
                 "app_name": "webchat-onebot",
-                "app_version": "1.0.0",
+                "app_version": "1.1.0",
                 "protocol_version": "v11",
             }
 
         if action == "get_friend_list":
             return [
                 {
-                    "user_id": config.USER_ID,
-                    "nickname": config.USER_NAME,
-                    "remark": config.USER_NAME,
+                    "user_id": int(session["user_id"]),
+                    "nickname": session["user_name"],
+                    "remark": session["user_name"],
                 }
             ]
 
@@ -447,9 +659,9 @@ class AppContext:
 
         if action in ("get_stranger_info", "get_group_member_info"):
             return {
-                "user_id": int(params.get("user_id") or config.USER_ID),
-                "nickname": config.USER_NAME,
-                "nick": config.USER_NAME,
+                "user_id": int(params.get("user_id") or session["user_id"]),
+                "nickname": session["user_name"],
+                "nick": session["user_name"],
                 "card": "",
                 "sex": "unknown",
                 "age": 0,
@@ -471,7 +683,9 @@ class AppContext:
         if action in ("set_msg_emoji_like", "send_like", "set_input_status"):
             return {}
 
-        log.info("Unhandled OneBot action: %s params=%s", action, params)
+        log.info(
+            "Unhandled OneBot action: %s session=%s params=%s", action, session_id, params
+        )
         return {}
 
     @staticmethod
@@ -511,7 +725,9 @@ class AppContext:
             segment["web_url"] = "/astrbot-media/" + relative.replace("\\", "/")
 
     @staticmethod
-    def _build_event(message: dict[str, Any]) -> dict[str, Any]:
+    def _build_event(
+        message: dict[str, Any], session: dict[str, Any]
+    ) -> dict[str, Any]:
         stored = message.get("onebot_event")
         if isinstance(stored, dict):
             return stored
@@ -520,13 +736,15 @@ class AppContext:
             message_id = int(message.get("onebot_message_id") or message["id"])
         except (TypeError, ValueError):
             message_id = int(message["id"])
-        user_id = config.SELF_ID if is_bot else config.USER_ID
+        self_id = int(session["self_id"])
+        peer_id = int(session["user_id"])
+        user_id = self_id if is_bot else peer_id
         return {
             "post_type": "message",
             "message_type": "private",
             "sub_type": "friend",
             "time": int(message["time"]),
-            "self_id": config.SELF_ID,
+            "self_id": self_id,
             "user_id": user_id,
             "message_id": message_id,
             "message": to_onebot_segments(message["segments"]),
@@ -534,12 +752,78 @@ class AppContext:
             "font": 0,
             "sender": {
                 "user_id": user_id,
-                "nickname": config.BOT_NAME if is_bot else config.USER_NAME,
+                "nickname": (session["bot_name"] or config.BOT_NAME)
+                if is_bot
+                else session["user_name"],
                 "card": "",
                 "role": "member",
             },
             "to_me": not is_bot,
         }
+
+
+def normalize_ws_url(raw: str) -> str | None:
+    """Accept ``host:port``, ``ws://host:port`` or a full URL and return a ws URL."""
+    value = (raw or "").strip()
+    if not value:
+        return None
+    if "://" not in value:
+        value = "ws://" + value
+    parsed = urlparse(value)
+    if parsed.scheme not in ("ws", "wss") or not parsed.netloc:
+        return None
+    path = parsed.path or "/ws"
+    if path == "/":
+        path = "/ws"
+    return urlunparse((parsed.scheme, parsed.netloc, path, "", parsed.query, ""))
+
+
+def parse_session_payload(
+    data: dict[str, Any], existing: dict[str, Any] | None = None
+) -> tuple[dict[str, Any], str | None]:
+    merged: dict[str, Any] = dict(existing or {})
+    for key in SESSION_KEYS:
+        if key in data:
+            merged[key] = data[key]
+
+    name = " ".join(str(merged.get("name") or "").split())[:40]
+    if not name:
+        return {}, "会话名称不能为空"
+
+    try:
+        self_id = int(str(merged.get("self_id") or "").strip())
+    except (TypeError, ValueError):
+        return {}, "self_id 必须是数字"
+    if self_id <= 0:
+        return {}, "self_id 必须是正整数"
+
+    try:
+        user_id = int(str(merged.get("user_id") or "").strip())
+    except (TypeError, ValueError):
+        return {}, "对端 user_id 必须是数字"
+    if user_id <= 0:
+        return {}, "对端 user_id 必须是正整数"
+
+    ws_url = normalize_ws_url(str(merged.get("ws_url") or ""))
+    if ws_url is None:
+        return {}, "反向 WebSocket 地址无效，应形如 ws://host:6199/ws"
+
+    user_name = " ".join(str(merged.get("user_name") or "").split())[:40] or "网页用户"
+    bot_name = " ".join(str(merged.get("bot_name") or "").split())[:20]
+    access_token = str(merged.get("access_token") or "").strip()
+
+    return (
+        {
+            "name": name,
+            "self_id": self_id,
+            "ws_url": ws_url,
+            "access_token": access_token,
+            "user_id": user_id,
+            "user_name": user_name,
+            "bot_name": bot_name,
+        },
+        None,
+    )
 
 
 @web.middleware
@@ -574,7 +858,14 @@ async def index(request: web.Request) -> web.StreamResponse:
 
 async def health(request: web.Request) -> web.StreamResponse:
     ctx = _ctx(request)
-    return web.json_response({"ok": True, "upstream": ctx.onebot.connected})
+    active = await ctx.active_id()
+    return web.json_response(
+        {
+            "ok": True,
+            "upstream": ctx.status.get(active, False),
+            "sessions": len(ctx.conns),
+        }
+    )
 
 
 async def login(request: web.Request) -> web.StreamResponse:
@@ -616,13 +907,178 @@ async def me(request: web.Request) -> web.StreamResponse:
     ctx = _ctx(request)
     if not ctx.auth.is_authenticated(request):
         return web.json_response({"authenticated": False})
+    active = await ctx.active_id()
+    session = await ctx.store.session(active) if active else None
+    state = await ctx.sessions_state()
     return web.json_response(
         {
             "authenticated": True,
-            "me": {"id": str(config.USER_ID), "name": config.USER_NAME},
-            "bot": {"id": str(config.SELF_ID), "name": await ctx.bot_display_name()},
-            "upstream": ctx.onebot.connected,
+            "active": active,
+            "sessions": state["sessions"],
+            "me": (
+                {"id": str(session["user_id"]), "name": session["user_name"]}
+                if session
+                else {"id": "", "name": ""}
+            ),
+            "bot": (
+                {
+                    "id": str(session["self_id"]),
+                    "name": session["bot_name"] or config.BOT_NAME,
+                }
+                if session
+                else {"id": "", "name": ""}
+            ),
+            "upstream": ctx.status.get(active, False),
             "theme": await ctx.theme_payload(),
+        }
+    )
+
+
+async def sessions_list(request: web.Request) -> web.StreamResponse:
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    state = await ctx.sessions_state()
+    return web.json_response({"ok": True, **state})
+
+
+async def session_create(request: web.Request) -> web.StreamResponse:
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "请求格式错误"}, status=400)
+    if not isinstance(data, dict):
+        return web.json_response({"ok": False, "error": "请求格式错误"}, status=400)
+
+    fields, error = parse_session_payload(data)
+    if error:
+        return web.json_response({"ok": False, "error": error}, status=400)
+
+    session_id = await ctx.store.create_session(
+        name=fields["name"],
+        self_id=fields["self_id"],
+        ws_url=fields["ws_url"],
+        access_token=fields["access_token"],
+        user_id=fields["user_id"],
+        user_name=fields["user_name"],
+        bot_name=fields["bot_name"],
+    )
+    session = await ctx.store.session(session_id)
+    if session is not None:
+        await ctx.start_conn(session)
+    if not await ctx.active_id() or len(await ctx.store.sessions()) == 1:
+        await ctx.set_active(session_id)
+    await ctx.broadcast_sessions()
+    state = await ctx.sessions_state()
+    return web.json_response(
+        {"ok": True, "id": session_id, **state}, status=201
+    )
+
+
+async def session_update(request: web.Request) -> web.StreamResponse:
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        session_id = int(request.match_info.get("id", ""))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "无效的会话"}, status=400)
+    existing = await ctx.store.session(session_id)
+    if existing is None:
+        return web.json_response({"ok": False, "error": "会话不存在"}, status=404)
+
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "请求格式错误"}, status=400)
+    if not isinstance(data, dict):
+        return web.json_response({"ok": False, "error": "请求格式错误"}, status=400)
+
+    fields, error = parse_session_payload(data, existing)
+    if error:
+        return web.json_response({"ok": False, "error": error}, status=400)
+
+    await ctx.store.update_session(session_id, fields)
+    updated = await ctx.store.session(session_id)
+    if updated is not None and any(
+        str(fields[key]) != str(existing.get(key) or "") for key in CONNECTION_KEYS
+    ):
+        await ctx.restart_conn(updated)
+    await ctx.broadcast_sessions()
+    state = await ctx.sessions_state()
+    return web.json_response({"ok": True, **state})
+
+
+async def session_delete(request: web.Request) -> web.StreamResponse:
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        session_id = int(request.match_info.get("id", ""))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "无效的会话"}, status=400)
+    if await ctx.store.session(session_id) is None:
+        return web.json_response({"ok": False, "error": "会话不存在"}, status=404)
+
+    await ctx.stop_conn(session_id)
+    await ctx.store.delete_session(session_id)
+    remaining = await ctx.store.sessions()
+    active = await ctx.active_id()
+    if active == session_id or not remaining:
+        await ctx.set_active(remaining[0]["id"] if remaining else 0)
+    await ctx.broadcast_sessions()
+    state = await ctx.sessions_state()
+    return web.json_response({"ok": True, **state})
+
+
+async def session_activate(request: web.Request) -> web.StreamResponse:
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        session_id = int(request.match_info.get("id", ""))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "无效的会话"}, status=400)
+    session = await ctx.store.session(session_id)
+    if session is None:
+        return web.json_response({"ok": False, "error": "会话不存在"}, status=404)
+    await ctx.set_active(session_id)
+    await ctx.broadcast_sessions()
+    return web.json_response(
+        {
+            "ok": True,
+            "active": session_id,
+            "me": {"id": str(session["user_id"]), "name": session["user_name"]},
+            "bot": {
+                "id": str(session["self_id"]),
+                "name": session["bot_name"] or config.BOT_NAME,
+            },
+            "upstream": ctx.status.get(session_id, False),
+            "messages": await ctx.store.recent(session_id, 200),
+        }
+    )
+
+
+async def messages_list(request: web.Request) -> web.StreamResponse:
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        session_id = int(request.query.get("session") or 0)
+    except (TypeError, ValueError):
+        session_id = 0
+    if session_id <= 0:
+        session_id = await ctx.active_id()
+    if not session_id:
+        return web.json_response({"ok": True, "session": 0, "messages": []})
+    return web.json_response(
+        {
+            "ok": True,
+            "session": session_id,
+            "messages": await ctx.store.recent(session_id, 200),
         }
     )
 
@@ -700,6 +1156,7 @@ async def theme_file(request: web.Request) -> web.StreamResponse:
 
 
 async def set_bot_name(request: web.Request) -> web.StreamResponse:
+    """Deprecated: bot name now lives on the active session."""
     ctx = _ctx(request)
     if not ctx.auth.is_authenticated(request):
         return web.json_response({"ok": False, "error": "未登录"}, status=401)
@@ -712,7 +1169,11 @@ async def set_bot_name(request: web.Request) -> web.StreamResponse:
         return web.json_response(
             {"ok": False, "error": "名称需为 1-20 个字符"}, status=400
         )
-    await ctx.store.set_setting("bot.name", name)
+    active = await ctx.active_id()
+    if not active:
+        return web.json_response({"ok": False, "error": "没有会话"}, status=400)
+    await ctx.store.update_session(active, {"bot_name": name})
+    await ctx.broadcast_sessions()
     await ctx.broadcast_theme()
     return web.json_response({"ok": True, "theme": await ctx.theme_payload()})
 
@@ -885,6 +1346,12 @@ async def websocket(request: web.Request) -> web.StreamResponse:
                     await ctx.handle_web_send(data, ws)
                 elif kind == "retry":
                     await ctx.handle_web_retry(data, ws)
+                elif kind == "switch_session":
+                    session = await ctx.resolve_session(data.get("session_id"))
+                    if session is not None:
+                        await ctx.set_active(int(session["id"]))
+                        await ctx.broadcast_sessions()
+                        await ws.send_json(await ctx.init_payload())
                 elif kind == "ping":
                     await ws.send_json({"type": "pong"})
             elif message.type == WSMsgType.ERROR:
@@ -896,12 +1363,13 @@ async def websocket(request: web.Request) -> web.StreamResponse:
 
 async def _start(app: web.Application) -> None:
     ctx: AppContext = app["ctx"]
-    await ctx.onebot.start()
+    await ctx.bootstrap()
 
 
 async def _cleanup(app: web.Application) -> None:
     ctx: AppContext = app["ctx"]
-    await ctx.onebot.stop()
+    for session_id in list(ctx.conns.keys()):
+        await ctx.stop_conn(session_id)
     ctx.store.close()
 
 
@@ -917,6 +1385,12 @@ def create_app() -> web.Application:
     app.router.add_post("/api/login", login)
     app.router.add_post("/api/logout", logout)
     app.router.add_get("/api/me", me)
+    app.router.add_get("/api/sessions", sessions_list)
+    app.router.add_post("/api/sessions", session_create)
+    app.router.add_put("/api/sessions/{id}", session_update)
+    app.router.add_delete("/api/sessions/{id}", session_delete)
+    app.router.add_post("/api/sessions/{id}/activate", session_activate)
+    app.router.add_get("/api/messages", messages_list)
     app.router.add_post("/api/upload", upload)
     app.router.add_get("/api/theme", get_theme)
     app.router.add_post("/api/theme/upload", upload_theme)

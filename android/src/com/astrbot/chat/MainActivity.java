@@ -28,6 +28,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -225,31 +226,53 @@ public class MainActivity extends Activity {
         container.setOrientation(LinearLayout.VERTICAL);
         container.setPadding(dp(24), dp(8), dp(24), 0);
 
-        TextView label = new TextView(this);
-        label.setText("服务器地址");
-        label.setTextColor(0xFF1F2329);
-        label.setTextSize(13);
+        TextView tip = new TextView(this);
+        tip.setText("参考：http://192.168.1.10:8090/  ·  换网段后只改主机即可");
+        tip.setTextColor(0xFF999999);
+        tip.setTextSize(12);
+        tip.setPadding(0, 0, 0, dp(4));
+        container.addView(tip);
 
-        EditText input = new EditText(this);
-        input.setHint("https://chat.example.com/");
-        input.setHintTextColor(0xFF999999);
-        input.setTextColor(0xFF1F2329);
-        input.setTextSize(15);
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        input.setText(prefs.getString(PREF_SERVER_URL, ""));
-        input.setSelection(input.getText().length());
-        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        inputParams.topMargin = dp(8);
-        container.addView(label);
-        container.addView(input, inputParams);
+        CheckBox https = new CheckBox(this);
+        https.setText("使用 HTTPS");
+        https.setTextColor(0xFF1F2329);
+        https.setTextSize(13);
+        container.addView(https);
+
+        EditText host = new EditText(this);
+        host.setHint("192.168.1.10 或 chat.example.com");
+        styleField(host);
+        host.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+
+        EditText port = new EditText(this);
+        port.setHint("8090");
+        styleField(port);
+        port.setInputType(InputType.TYPE_CLASS_NUMBER);
+
+        EditText pathInput = new EditText(this);
+        pathInput.setHint("留空即可，反向代理到子路径时才填");
+        styleField(pathInput);
+        pathInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+
+        addLabeled(container, "主机（IP 或域名）", host);
+        addLabeled(container, "端口（WebChat 网页端口，默认 8090）", port);
+        addLabeled(container, "路径（一般留空）", pathInput);
+
+        String saved = prefs.getString(PREF_SERVER_URL, "");
+        if (saved.isEmpty()) {
+            port.setText("8090");
+        } else {
+            Uri uri = Uri.parse(saved);
+            https.setChecked("https".equalsIgnoreCase(uri.getScheme()));
+            host.setText(uri.getHost() == null ? "" : uri.getHost());
+            if (uri.getPort() > 0) port.setText(String.valueOf(uri.getPort()));
+            String savedPath = uri.getPath();
+            if (savedPath != null && !savedPath.equals("/")) pathInput.setText(savedPath);
+        }
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle(firstRun ? "连接你的服务器" : "修改服务器地址")
-                .setMessage("输入已部署 AstrBot WebChat 的地址")
+                .setMessage("AstrBot 的反向 WS 端口（6199）由服务端配置，这里只填网页端口")
                 .setView(container)
                 .setPositiveButton("连接", null)
                 .setNegativeButton(firstRun ? "退出" : "取消", (dialog, which) -> {
@@ -259,16 +282,32 @@ public class MainActivity extends Activity {
         serverDialog = builder.create();
         serverDialog.setOnShowListener(dialog -> {
             serverDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String normalized = normalizeServerUrl(input.getText().toString());
-                if (normalized == null) {
-                    input.setError("请输入有效的 http:// 或 https:// 地址");
+                String raw = host.getText().toString().trim();
+                if (raw.isEmpty()) {
+                    host.setError("请输入主机地址（IP 或域名）");
                     return;
                 }
-                prefs.edit().putString(PREF_SERVER_URL, normalized).apply();
+                String candidate;
+                if (raw.startsWith("http://") || raw.startsWith("https://")) {
+                    // 允许直接粘贴完整地址
+                    candidate = normalizeServerUrl(raw);
+                } else {
+                    candidate = buildServerUrl(
+                            https.isChecked(),
+                            raw,
+                            port.getText().toString(),
+                            pathInput.getText().toString()
+                    );
+                }
+                if (candidate == null) {
+                    host.setError("地址无效：请检查主机与端口（1-65535）");
+                    return;
+                }
+                prefs.edit().putString(PREF_SERVER_URL, candidate).apply();
                 serverDialog.dismiss();
-                loadServer(normalized);
+                loadServer(candidate);
             });
-            input.requestFocus();
+            host.requestFocus();
             if (serverDialog.getWindow() != null) {
                 serverDialog.getWindow().setSoftInputMode(
                         WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
@@ -276,6 +315,56 @@ public class MainActivity extends Activity {
             }
         });
         serverDialog.show();
+    }
+
+    private void styleField(EditText field) {
+        field.setTextColor(0xFF1F2329);
+        field.setHintTextColor(0xFF999999);
+        field.setTextSize(15);
+        field.setSingleLine(true);
+    }
+
+    private void addLabeled(LinearLayout parent, String text, View field) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextColor(0xFF666666);
+        label.setTextSize(12);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        labelParams.topMargin = dp(10);
+        parent.addView(label, labelParams);
+        parent.addView(field, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+    }
+
+    /** Build a base URL from the individual fields; null when the port is invalid. */
+    private String buildServerUrl(boolean https, String host, String port, String path) {
+        String scheme = https ? "https" : "http";
+        String value = host.trim();
+        if (value.isEmpty()) return null;
+
+        int portNumber = 0;
+        String portText = port == null ? "" : port.trim();
+        if (!portText.isEmpty()) {
+            try {
+                portNumber = Integer.parseInt(portText);
+            } catch (NumberFormatException exception) {
+                return null;
+            }
+            if (portNumber < 1 || portNumber > 65535) return null;
+        }
+
+        String suffix = path == null ? "" : path.trim();
+        if (!suffix.isEmpty() && !suffix.startsWith("/")) suffix = "/" + suffix;
+
+        StringBuilder url = new StringBuilder(scheme).append("://").append(value);
+        if (portNumber > 0) url.append(':').append(portNumber);
+        url.append(suffix.isEmpty() ? "/" : suffix);
+        return url.toString();
     }
 
     private boolean handleUri(Uri uri) {

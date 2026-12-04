@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import Avatar from './Avatar';
 
 function Section({ children }) {
@@ -27,51 +27,17 @@ export default function SettingsSheet({
   open,
   onClose,
   theme,
-  botName,
   dark,
   onToggleDark,
   onTheme,
   onLogout,
   onToast,
 }) {
-  const [name, setName] = useState(botName || '');
-  const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
   const slotRef = useRef(null);
 
-  useEffect(() => {
-    if (open) setName(botName || '');
-  }, [open, botName]);
-
   if (!open) return null;
-
-  const saveName = async () => {
-    const value = name.trim();
-    if (!value) {
-      onToast('名称不能为空');
-      return;
-    }
-    setSaving(true);
-    try {
-      const response = await fetch('/api/theme/bot_name', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: value }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok && data.ok) {
-        onTheme(data.theme);
-        onToast('名称已更新');
-      } else {
-        onToast(data.error || '保存失败');
-      }
-    } catch (error) {
-      onToast('保存失败，请重试');
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const chooseFile = (slot) => {
     slotRef.current = slot;
@@ -149,18 +115,11 @@ export default function SettingsSheet({
         </div>
 
         <Section>
-          <div className="mb-2 text-[12px] text-[#666] dark:text-[#AAA]">机器人名称</div>
-          <div className="flex gap-2">
-            <input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              maxLength={20}
-              className="h-9 min-w-0 flex-1 rounded-lg bg-[#F0F1F5] px-3 text-[14px] text-[#1F2329] outline-none placeholder:text-[#999] dark:bg-[#2C2C30] dark:text-[#F2F3F5]"
-              placeholder="AstrBot"
-            />
-            <SmallButton onClick={saveName} disabled={saving}>
-              {saving ? '保存中' : '保存'}
-            </SmallButton>
+          <div className="text-[13px] text-[#1F2329] dark:text-[#F2F3F5]">
+            会话与连接
+          </div>
+          <div className="mt-1 text-[11px] leading-4 text-[#999] dark:text-[#888]">
+            机器人名称、self_id、反向 WebSocket 地址都在会话里配置，点顶部标题即可切换或编辑。
           </div>
         </Section>
 
