@@ -91,15 +91,17 @@ export default function SessionList({ sessions, theme, onOpen, onCreate, onOpenM
                     tone="bot"
                     size="lg"
                   />
-                  {!session.upstream ? (
-                    <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#C9C9CE] dark:border-[#1B1B1F] dark:bg-[#5A5A60]" />
+                  {session.state === 'error' ? (
+                    <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#E5484D] dark:border-[#1B1B1F]" />
+                  ) : session.state === 'connecting' ? (
+                    <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#F5A623] dark:border-[#1B1B1F]" />
                   ) : null}
                 </div>
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
                     <span className="truncate text-[15px] font-medium text-[#1F2329] dark:text-[#F2F3F5] lg:text-[16px]">
-                      {session.bot_name || 'AstrBot'}
+                      {session.bot_name || '机器人'}
                     </span>
                     <span className="ml-auto shrink-0 text-[11px] text-[#999] dark:text-[#888] lg:text-[12px]">
                       {listTime(session.last?.time)}

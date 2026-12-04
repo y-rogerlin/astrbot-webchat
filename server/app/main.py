@@ -148,6 +148,7 @@ class AppContext:
         # session id -> OneBot client / live status
         self.conns: dict[int, OneBotClient] = {}
         self.status: dict[int, bool] = {}
+        self.states: dict[int, str] = {}
         self.typing_tasks: dict[int, asyncio.Task[None]] = {}
         self._id_seq = itertools.count(int(time.time() * 1000) % 1_000_000_000)
 
@@ -222,15 +223,18 @@ class AppContext:
             session["access_token"],
             lambda action, params, sid=session_id: self.handle_action(sid, action, params),
             lambda connected, sid=session_id: self.on_status(sid, connected),
+            lambda state, sid=session_id: self.on_state(sid, state),
         )
         self.conns[session_id] = client
         self.status.setdefault(session_id, False)
+        self.states.setdefault(session_id, "connecting")
         await client.start()
 
     async def stop_conn(self, session_id: int) -> None:
         session_id = int(session_id)
         client = self.conns.pop(session_id, None)
         self.status[session_id] = False
+        self.states[session_id] = "connecting"
         if client is not None:
             await client.stop()
 
@@ -247,7 +251,29 @@ class AppContext:
             "connected" if connected else "disconnected",
         )
         await self.hub.broadcast(
-            {"type": "status", "session_id": session_id, "upstream": connected}
+            {
+                "type": "status",
+                "session_id": session_id,
+                "upstream": connected,
+                "state": self.states.get(session_id, "connecting"),
+            }
+        )
+
+    async def on_state(self, session_id: int, state: str) -> None:
+        """state: connecting | online | error (drives the coloured dot in the UI)."""
+        session_id = int(session_id)
+        if state not in ("connecting", "online", "error"):
+            state = "connecting"
+        self.states[session_id] = state
+        self.status[session_id] = state == "online"
+        log.info("session %s state %s", session_id, state)
+        await self.hub.broadcast(
+            {
+                "type": "status",
+                "session_id": session_id,
+                "upstream": state == "online",
+                "state": state,
+            }
         )
 
     # -------------------------------------------------------------- payload
@@ -273,6 +299,7 @@ class AppContext:
             ),
             "has_token": bool(session["access_token"]),
             "upstream": self.status.get(int(session["id"]), False),
+            "state": self.states.get(int(session["id"]), "connecting"),
             "unread": int(summary.get("unread") or 0),
             "last": (
                 {
@@ -1213,6 +1240,7 @@ async def session_activate(request: web.Request) -> web.StreamResponse:
                 "name": session["bot_name"] or config.BOT_NAME,
             },
             "upstream": ctx.status.get(session_id, False),
+            "state": ctx.states.get(session_id, "connecting"),
             "messages": await ctx.store.recent(session_id, 200),
         }
     )
@@ -1301,6 +1329,28 @@ async def session_avatar(request: web.Request) -> web.StreamResponse:
         return web.json_response({"ok": True, **state})
 
     return web.json_response({"ok": False, "error": "没有找到文件"}, status=400)
+
+
+async def session_avatar_reset(request: web.Request) -> web.StreamResponse:
+    """Drop the per-session avatar so it falls back to the global one."""
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        session_id = int(request.match_info.get("id", ""))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "无效的会话"}, status=400)
+    session = await ctx.store.session(session_id)
+    if session is None:
+        return web.json_response({"ok": False, "error": "会话不存在"}, status=404)
+    old = session.get("avatar") or ""
+    await ctx.store.set_avatar(session_id, "")
+    if old:
+        (AVATAR_DIR / old).unlink(missing_ok=True)
+    log.info("session avatar reset: %s", session_id)
+    await ctx.broadcast_sessions()
+    state = await ctx.sessions_state()
+    return web.json_response({"ok": True, **state})
 
 
 async def session_avatar_file(request: web.Request) -> web.StreamResponse:
@@ -1653,6 +1703,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/sessions/{id}/activate", session_activate)
     app.router.add_post("/api/sessions/{id}/read", session_read)
     app.router.add_post("/api/sessions/{id}/avatar", session_avatar)
+    app.router.add_post("/api/sessions/{id}/avatar/reset", session_avatar_reset)
     app.router.add_get("/session-avatar/{name}", session_avatar_file)
     app.router.add_get("/api/messages", messages_list)
     app.router.add_post("/api/upload", upload)

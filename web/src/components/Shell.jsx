@@ -62,7 +62,7 @@ export default function Shell({
     <div className="flex min-h-0 flex-1">
       <aside className="hidden w-[200px] shrink-0 flex-col border-r border-[#E5E5E5] bg-white p-2 dark:border-[#2C2C30] dark:bg-[#1F1F23] md:flex">
         <div className="px-2 pb-3 pt-2 text-[15px] font-semibold text-[#1F2329] dark:text-[#F2F3F5]">
-          AstrBot
+          WebChat
         </div>
         <nav className="flex flex-col gap-1">
           <NavItems path={path} onNavigate={onNavigate} />
@@ -75,7 +75,7 @@ export default function Shell({
           <aside className="relative flex w-[248px] flex-col bg-white p-3 shadow-xl dark:bg-[#1F1F23]">
             <div className="flex items-center justify-between px-1 pb-3 pt-1">
               <span className="text-[15px] font-semibold text-[#1F2329] dark:text-[#F2F3F5]">
-                AstrBot
+                WebChat
               </span>
               <button
                 type="button"

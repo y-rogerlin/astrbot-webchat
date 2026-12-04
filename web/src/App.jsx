@@ -18,7 +18,7 @@ const EMPTY_THEME = {
   background: null,
   bot_avatar: null,
   user_avatar: null,
-  bot_name: 'AstrBot',
+  bot_name: '机器人',
 };
 
 const ROUTES = ['/', '/chat', '/logs', '/settings'];
@@ -36,10 +36,11 @@ export default function App() {
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(0);
   const [me, setMe] = useState({ id: '', name: '网页用户' });
-  const [bot, setBot] = useState({ id: '', name: 'AstrBot' });
+  const [bot, setBot] = useState({ id: '', name: '机器人' });
   const [theme, setTheme] = useState(EMPTY_THEME);
   const [messages, setMessages] = useState([]);
   const [upstream, setUpstream] = useState(false);
+  const [connState, setConnState] = useState('connecting');
   const [typing, setTyping] = useState(false);
   const [dark, setDark] = useState(() =>
     document.documentElement.classList.contains('dark')
@@ -124,7 +125,7 @@ export default function App() {
           .then((payload) => {
             if (payload?.authenticated) {
               setMe(payload.me || { id: '', name: '' });
-              setBot(payload.bot || { id: '', name: 'AstrBot' });
+              setBot(payload.bot || { id: '', name: '机器人' });
               setUpstream(Boolean(payload.upstream));
             }
           })
@@ -149,7 +150,7 @@ export default function App() {
         if (cancelled) return;
         if (data.authenticated) {
           setMe(data.me || { id: '', name: '网页用户' });
-          setBot(data.bot || { id: '', name: 'AstrBot' });
+          setBot(data.bot || { id: '', name: '机器人' });
           setTheme({ ...EMPTY_THEME, ...(data.theme || {}) });
           setSessions(Array.isArray(data.sessions) ? data.sessions : []);
           setVersion(data.version || '');
@@ -192,8 +193,11 @@ export default function App() {
         activeRef.current = id;
         setActiveId(id);
         setMe(data.me || { id: '', name: '' });
-        setBot(data.bot || { id: '', name: 'AstrBot' });
+        setBot(data.bot || { id: '', name: '机器人' });
         setUpstream(Boolean(data.upstream));
+        setConnState(
+          data.state || (data.upstream ? 'online' : 'connecting')
+        );
         setMessages(Array.isArray(data.messages) ? data.messages : []);
         setTyping(false);
         setQuote(null);
@@ -236,6 +240,9 @@ export default function App() {
         if (payload.bot) setBot(payload.bot);
         if (payload.theme) setTheme({ ...EMPTY_THEME, ...payload.theme });
         setUpstream(Boolean(payload.upstream));
+        setConnState(
+          payload.state || (payload.upstream ? 'online' : 'connecting')
+        );
         if (chatViewRef.current === 'conversation') {
           setMessages(Array.isArray(payload.messages) ? payload.messages : []);
         }
@@ -302,7 +309,11 @@ export default function App() {
           setSessions((prev) =>
             prev.map((item) =>
               item.id === target
-                ? { ...item, upstream: Boolean(payload.upstream) }
+                ? {
+                    ...item,
+                    upstream: Boolean(payload.upstream),
+                    state: payload.state || item.state,
+                  }
                 : item
             )
           );
@@ -321,10 +332,17 @@ export default function App() {
 
       if (payload.type === 'status') {
         setUpstream(Boolean(payload.upstream));
+        setConnState(
+          payload.state || (payload.upstream ? 'online' : 'connecting')
+        );
         setSessions((prev) =>
           prev.map((item) =>
             item.id === Number(payload.session_id)
-              ? { ...item, upstream: Boolean(payload.upstream) }
+              ? {
+                  ...item,
+                  upstream: Boolean(payload.upstream),
+                  state: payload.state || item.state,
+                }
               : item
           )
         );
@@ -398,7 +416,7 @@ export default function App() {
     const meData = await meResponse.json();
     if (!meData.authenticated) throw new Error('登录状态异常');
     setMe(meData.me || { id: '', name: '' });
-    setBot(meData.bot || { id: '', name: 'AstrBot' });
+    setBot(meData.bot || { id: '', name: '机器人' });
     setTheme({ ...EMPTY_THEME, ...(meData.theme || {}) });
     setSessions(Array.isArray(meData.sessions) ? meData.sessions : []);
     setVersion(meData.version || '');
@@ -420,7 +438,7 @@ export default function App() {
     setQuote(null);
     setEditorOpen(false);
     setTheme(EMPTY_THEME);
-    setBot({ id: '', name: 'AstrBot' });
+    setBot({ id: '', name: '机器人' });
     setSessions([]);
     activeRef.current = 0;
     setActiveId(0);
@@ -534,6 +552,7 @@ export default function App() {
           <>
             <ChatHeader
               bot={bot}
+              state={connState}
               upstream={upstream}
               onBack={goBack}
               onOpenSettings={() => {

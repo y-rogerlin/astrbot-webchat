@@ -19,6 +19,7 @@ log = logging.getLogger("webchat.onebot")
 
 ActionHandler = Callable[[str, dict[str, Any]], Awaitable[Any]]
 StatusHandler = Callable[[bool], Awaitable[None]]
+StateHandler = Callable[[str], Awaitable[None]]
 
 
 class OneBotClient:
@@ -29,12 +30,14 @@ class OneBotClient:
         access_token: str,
         action_handler: ActionHandler,
         status_handler: StatusHandler,
+        state_handler: StateHandler | None = None,
     ) -> None:
         self.url = url
         self.self_id = int(self_id)
         self.access_token = access_token
         self._action_handler = action_handler
         self._status_handler = status_handler
+        self._state_handler = state_handler
 
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._send_lock = asyncio.Lock()
@@ -106,6 +109,7 @@ class OneBotClient:
                 raise
             except Exception as exc:
                 log.warning("OneBot connection failed: %s", exc)
+                await self._notify_state("error")
             finally:
                 await self._on_close()
 
@@ -129,6 +133,7 @@ class OneBotClient:
         self._heartbeat_task = asyncio.create_task(
             self._heartbeat_loop(), name="onebot-heartbeat"
         )
+        await self._notify_state("online")
         await self._notify_status(True)
 
     async def _on_close(self) -> None:
@@ -140,7 +145,16 @@ class OneBotClient:
             self._heartbeat_task = None
         if was_connected:
             log.warning("AstrBot OneBot connection closed; reconnecting")
+            await self._notify_state("connecting")
             await self._notify_status(False)
+
+    async def _notify_state(self, state: str) -> None:
+        if self._state_handler is None:
+            return
+        try:
+            await self._state_handler(state)
+        except Exception:
+            log.exception("state handler failed")
 
     async def _heartbeat_loop(self) -> None:
         try:

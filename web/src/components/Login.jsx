@@ -24,10 +24,10 @@ export default function Login({ onLogin }) {
     <div className="flex flex-1 overflow-y-auto bg-[#F2F3F5] px-6 dark:bg-[#1B1B1F]">
       <div className="m-auto w-full max-w-[340px] rounded-2xl border border-[#E5E5E5] bg-white p-6 dark:border-[#2C2C30] dark:bg-[#1F1F23]">
         <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#12B7F5] text-[26px] font-bold text-white dark:bg-[#1296DB]">
-          A
+          W
         </div>
         <h1 className="mt-4 text-center text-[20px] font-semibold text-[#1F2329] dark:text-[#F2F3F5]">
-          AstrBot
+          WebChat
         </h1>
         <p className="mt-1 text-center text-[12px] text-[#999]">网页聊天</p>
 

@@ -23,7 +23,7 @@ export default function MessageGroup({
       <div className={['flex items-start gap-2', isMe ? 'flex-row-reverse' : ''].join(' ')}>
         <Avatar
           url={isMe ? theme.user_avatar : theme.bot_avatar}
-          fallback={isMe ? '我' : 'A'}
+          fallback={isMe ? '我' : '机'}
           tone={isMe ? 'user' : 'bot'}
           size="md"
         />

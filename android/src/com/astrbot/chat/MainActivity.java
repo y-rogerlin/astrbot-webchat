@@ -285,7 +285,7 @@ public class MainActivity extends Activity {
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle(firstRun ? "连接你的服务器" : "修改服务器地址")
-                .setMessage("AstrBot 的反向 WS 端口（6199）由服务端配置，这里只填网页端口")
+                .setMessage("反向 WS 端口（6199）由服务端配置，这里只填网页端口")
                 .setView(container)
                 .setPositiveButton("连接", null)
                 .setNegativeButton(firstRun ? "退出" : "取消", (dialog, which) -> {

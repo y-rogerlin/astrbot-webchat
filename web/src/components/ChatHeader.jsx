@@ -1,4 +1,12 @@
-export default function ChatHeader({ bot, upstream, onBack, onOpenSettings }) {
+const STATUS = {
+  online: { dot: 'bg-[#3AC569]', text: '在线' },
+  connecting: { dot: 'bg-[#F5A623]', text: '连接中' },
+  error: { dot: 'bg-[#E5484D]', text: '失败' },
+};
+
+export default function ChatHeader({ bot, state, upstream, onBack, onOpenSettings }) {
+  const current =
+    STATUS[state] || (upstream ? STATUS.online : STATUS.connecting);
   return (
     <header className="flex h-[52px] shrink-0 items-center gap-1 border-b border-[#E5E5E5] bg-white pl-1 pr-3 dark:border-[#2C2C30] dark:bg-[#1F1F23] lg:h-[56px] lg:pl-3">
       <button
@@ -21,10 +29,13 @@ export default function ChatHeader({ bot, upstream, onBack, onOpenSettings }) {
         </svg>
       </button>
       <span className="min-w-0 truncate text-[17px] font-semibold text-[#1F2329] dark:text-[#F2F3F5]">
-        {bot.name || 'AstrBot'}
+        {bot.name || '机器人'}
       </span>
-      <span className="ml-1.5 shrink-0 text-[11px] text-[#999] dark:text-[#888]">
-        {upstream ? '在线' : '连接中'}
+      <span className="ml-1.5 flex shrink-0 items-center gap-1.5">
+        <span className={`h-2 w-2 rounded-full ${current.dot}`} />
+        <span className="text-[11px] text-[#999] dark:text-[#888]">
+          {current.text}
+        </span>
       </span>
       <button
         type="button"

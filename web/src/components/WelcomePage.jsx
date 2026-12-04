@@ -36,10 +36,10 @@ export default function WelcomePage({
         <div className="mx-auto w-full max-w-[720px] space-y-4">
           <section className="rounded-xl border border-[#E5E5E5] bg-white p-4 dark:border-[#2C2C30] dark:bg-[#1F1F23] lg:p-5">
             <h2 className="text-[15px] font-semibold text-[#1F2329] dark:text-[#F2F3F5]">
-              AstrBot WebChat
+              WebChat
             </h2>
             <p className="mt-1 text-[12px] leading-5 text-[#999] dark:text-[#888]">
-              网页版的 AstrBot 聊天入口，直接以 OneBot v11 反向 WebSocket 客户端身份连接，不需要 NapCat。
+              网页版聊天前端，直接以 OneBot v11 反向 WebSocket 客户端身份连接，不需要额外的 QQ 客户端。
             </p>
             <div className="mt-3">
               <StatusRow
@@ -85,7 +85,7 @@ export default function WelcomePage({
                   </div>
                   <div className="text-[12px] leading-5 text-[#999] dark:text-[#888]">
                     同机部署填 ws://astrbot:6199/ws；跨网段填
-                    ws://AstrBot主机IP:6199/ws。token 与 AstrBot 侧保持一致。
+                    ws://服务端主机IP:6199/ws。token 与服务端保持一致。
                   </div>
                 </div>
               </li>
@@ -132,7 +132,7 @@ export default function WelcomePage({
               </p>
               <p>
                 <code className="rounded bg-[#F2F3F5] px-1 dark:bg-[#2C2C30]">6199</code>{' '}
-                AstrBot 的 OneBot 反向 WS 端口，只由服务端连接，不需要在 App 里填。
+                OneBot 反向 WS 端口，只由服务端连接，不需要在 App 里填。
               </p>
               <p>
                 换网段后只需回到「聊天 → 会话设置」，把反向地址里的主机改掉，保存后立即重连，不用重建容器。

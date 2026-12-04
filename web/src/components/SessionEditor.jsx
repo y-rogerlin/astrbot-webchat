@@ -113,6 +113,26 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
     }
   };
 
+  const resetAvatar = async () => {
+    if (!form.id) return;
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/sessions/${form.id}/avatar/reset`, {
+        method: 'POST',
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        onToast(data.error || '操作失败');
+        return;
+      }
+      setAvatarOverride(null);
+      onToast('已改用全局头像');
+      onSaved?.(data);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remove = async () => {
     if (!form.id) return;
     if (!confirmDelete) {
@@ -176,8 +196,16 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
               >
                 更换头像
               </button>
+              <button
+                type="button"
+                onClick={resetAvatar}
+                disabled={busy || !session?.avatar}
+                className="ml-2 rounded-md bg-[#F0F1F5] px-3 py-1.5 text-[12px] text-[#555] disabled:opacity-40 dark:bg-[#2C2C30] dark:text-[#CCC]"
+              >
+                用全局默认
+              </button>
               <div className="mt-1 text-[11px] text-[#999] dark:text-[#888]">
-                仅影响列表与对话里的机器人头像
+                不设置时使用「设置 → 外观」里的全局机器人头像
               </div>
             </div>
             <input
@@ -238,7 +266,7 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
         />
         <p className="mt-1 text-[11px] leading-4 text-[#999] dark:text-[#888]">
           同机部署填 <code>ws://astrbot:6199/ws</code>；跨网段填{' '}
-          <code>ws://AstrBot主机IP:6199/ws</code>。
+          <code>ws://服务端主机IP:6199/ws</code>。
         </p>
 
         <label className="mt-3 block text-[12px] text-[#666] dark:text-[#AAA]">
@@ -247,7 +275,7 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
         <input
           value={form.access_token}
           onChange={update('access_token')}
-          placeholder={form.id ? '留空则保持不变' : '与 AstrBot 侧一致'}
+          placeholder={form.id ? '留空则保持不变' : '与服务端一致'}
           className={inputClass + ' mt-1'}
         />
 
@@ -268,7 +296,7 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
               value={form.bot_name}
               onChange={update('bot_name')}
               maxLength={20}
-              placeholder="AstrBot"
+              placeholder="机器人"
               className={inputClass + ' mt-1'}
             />
           </div>
