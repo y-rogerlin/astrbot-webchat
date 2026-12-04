@@ -39,7 +39,7 @@ export default function WelcomePage({
               WebChat
             </h2>
             <p className="mt-1 text-[12px] leading-5 text-[#999] dark:text-[#888]">
-              网页版聊天前端，直接以 OneBot v11 反向 WebSocket 客户端身份连接，不需要额外的 QQ 客户端。
+              网页版聊天前端，直接以 OneBot v11 反向 WebSocket 客户端身份连接，不需要额外的客户端。
             </p>
             <div className="mt-3">
               <StatusRow
@@ -71,7 +71,7 @@ export default function WelcomePage({
                     新建会话
                   </div>
                   <div className="text-[12px] leading-5 text-[#999] dark:text-[#888]">
-                    填会话名称、机器人 self_id（QQ 号）、对端 user_id。
+                    填会话名称、机器人 self_id、对端 user_id；这些 ID 请到 AstrBot 的历史对话里查看。
                   </div>
                 </div>
               </li>

@@ -307,6 +307,9 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
             />
           </div>
         </div>
+        <p className="mt-1 text-[11px] leading-4 text-[#999] dark:text-[#888]">
+          self_id 与 user_id 请到 AstrBot 的历史对话里查看。
+        </p>
 
         <label className="mt-3 block text-[12px] text-[#666] dark:text-[#AAA]">
           反向 WebSocket 地址
