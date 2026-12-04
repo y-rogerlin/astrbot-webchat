@@ -14,7 +14,7 @@
 
 AstrBot WebChat 是一个自托管的 AstrBot 网页聊天前端，附带可选的 Android WebView 壳。
 
-它直接以 OneBot v11 反向 WebSocket 客户端身份连接 AstrBot，不需要 NapCat 或其他 QQ 客户端。
+它直接以 OneBot v11 反向 WebSocket 客户端身份连接 AstrBot，实现快捷私聊。
 
 ### 功能
 
@@ -228,7 +228,7 @@ MIT。详见 LICENSE。
 
 AstrBot WebChat is a self-hosted web chat frontend for AstrBot, with an optional Android WebView shell.
 
-It connects directly to AstrBot as a OneBot v11 reverse WebSocket client. NapCat or any other QQ client is not required.
+It connects directly to AstrBot as a OneBot v11 reverse WebSocket client, enabling quick private chats.
 
 ### Features
 

@@ -39,7 +39,7 @@ export default function WelcomePage({
               WebChat
             </h2>
             <p className="mt-1 text-[12px] leading-5 text-[#999] dark:text-[#888]">
-              网页版聊天前端，直接以 OneBot v11 反向 WebSocket 客户端身份连接，不需要额外的客户端。
+              网页版聊天前端，直接以 OneBot v11 反向 WebSocket 客户端身份连接，实现快捷私聊。
             </p>
             <div className="mt-3">
               <StatusRow
