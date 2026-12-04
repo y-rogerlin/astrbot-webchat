@@ -3,7 +3,7 @@ import Avatar from './Avatar';
 import MessageGroup from './MessageGroup';
 import { dayKey, separatorLabel } from '../lib/format';
 
-// QQ/WeChat 惯例：跨天或间隔超过 5 分钟才插入一条居中时间线
+// 常见聊天应用惯例：跨天或间隔超过 5 分钟才插入一条居中时间线
 const SEPARATOR_GAP = 5 * 60;
 
 function TimeSeparator({ label }) {

@@ -24,7 +24,7 @@ export function dayLabel(timestamp) {
 }
 
 /**
- * Centred timeline label, following the usual QQ/WeChat convention:
+ * Centred timeline label, following the common chat-app convention:
  * today -> "14:32", yesterday -> "昨天 14:32", this year -> "9月12日 14:32",
  * earlier -> "2025年9月12日 14:32".
  */

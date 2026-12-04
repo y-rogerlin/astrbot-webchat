@@ -132,7 +132,7 @@ export default function WelcomePage({
               </p>
               <p>
                 <code className="rounded bg-[#F2F3F5] px-1 dark:bg-[#2C2C30]">6199</code>{' '}
-                OneBot 反向 WS 端口，只由服务端连接，不需要在 App 里填。
+                OneBot 反向 WS 端口，只由服务端连接。
               </p>
               <p>
                 换网段后只需回到「聊天 → 会话设置」，把反向地址里的主机改掉，保存后立即重连，不用重建容器。

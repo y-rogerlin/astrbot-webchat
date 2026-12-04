@@ -18,7 +18,7 @@ AstrBot WebChat 是一个自托管的 AstrBot 网页聊天前端，附带可选�
 
 ### 功能
 
-* 多会话、QQ 手机版风格的聊天界面（每个会话独立配置 self_id、反向 WebSocket 地址与 token）
+* 多会话、手机聊天风格的界面（每个会话独立配置 self_id、反向 WebSocket 地址与 token）
 * 浅色/深色模式
 * 文字、图片、表情、引用、@、合并转发
 * 每条消息独立气泡，不合并
@@ -116,7 +116,7 @@ http://YOUR\_SERVER\_IP:8090
 |PUBLIC\_BASE\_URL|http://webchat:8090|AstrBot 拉取上传图片的地址|
 |ASTRBOT\_DATA\_DIR|/astrbot-data|挂载的 AstrBot 数据目录|
 
-环境变量只在**首次启动**时用于创建默认会话；之后所有会话都可以在网页里增删改（点顶部标题），保存后立即重连，不需要重建容器。换网段时只改会话的地址即可。
+环境变量只在**首次启动**时用于创建默认会话；之后所有会话都可以在网页里增删改（点顶部标题），保存后立即重连。换网段时只改会话的地址即可。
 
 ### Docker 镜像
 
@@ -218,8 +218,6 @@ Android 目录是可选的 WebView 壳。仓库的 release/chat.apk 提供通用
 
 MIT。详见 LICENSE。
 
-本项目与腾讯、QQ、AstrBot 官方无隶属关系。
-
 \---
 
 ## English
@@ -232,7 +230,7 @@ It connects directly to AstrBot as a OneBot v11 reverse WebSocket client, enabli
 
 ### Features
 
-* Multi-session, QQ-mobile-inspired chat UI (each session has its own self_id, reverse-WebSocket endpoint and token)
+* Multi-session, mobile-chat-inspired UI (each session has its own self_id, reverse-WebSocket endpoint and token)
 * Light and dark mode
 * Text, images, emoji, reply, @ and merged-forward messages
 * One bubble per message, no grouping
@@ -431,6 +429,4 @@ The android directory is an optional WebView wrapper. The repository provides a 
 ### License
 
 MIT. See LICENSE.
-
-This project is not affiliated with Tencent, QQ, or AstrBot.
 
