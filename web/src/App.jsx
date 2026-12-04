@@ -3,9 +3,12 @@ import Login from './components/Login';
 import ChatHeader from './components/ChatHeader';
 import MessageList from './components/MessageList';
 import Composer from './components/Composer';
-import SettingsSheet from './components/SettingsSheet';
 import SessionList from './components/SessionList';
 import SessionEditor from './components/SessionEditor';
+import Shell from './components/Shell';
+import WelcomePage from './components/WelcomePage';
+import LogsPage from './components/LogsPage';
+import SettingsPage from './components/SettingsPage';
 import Toast from './components/Toast';
 import Lightbox from './components/Lightbox';
 import useViewportHeight from './lib/useViewportHeight';
@@ -18,9 +21,18 @@ const EMPTY_THEME = {
   bot_name: 'AstrBot',
 };
 
+const ROUTES = ['/', '/chat', '/logs', '/settings'];
+
+function normalizePath(pathname) {
+  return ROUTES.includes(pathname) ? pathname : '/';
+}
+
 export default function App() {
   const [authState, setAuthState] = useState('loading');
-  const [view, setView] = useState('list');
+  const [path, setPath] = useState(() => normalizePath(window.location.pathname));
+  const [chatView, setChatView] = useState('list');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [version, setVersion] = useState('');
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(0);
   const [me, setMe] = useState({ id: '', name: '网页用户' });
@@ -33,7 +45,6 @@ export default function App() {
     document.documentElement.classList.contains('dark')
   );
   const [quote, setQuote] = useState(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorSession, setEditorSession] = useState(null);
   const [toast, setToast] = useState('');
@@ -48,7 +59,7 @@ export default function App() {
   const toastTimer = useRef(null);
   const readTimer = useRef(null);
   const activeRef = useRef(0);
-  const viewRef = useRef('list');
+  const chatViewRef = useRef('list');
 
   const showToast = useCallback((text) => {
     if (!text) return;
@@ -65,9 +76,22 @@ export default function App() {
     }
   }, []);
 
-  const goTo = useCallback((next) => {
-    viewRef.current = next;
-    setView(next);
+  const navigate = useCallback((to) => {
+    const next = normalizePath(to);
+    if (window.location.pathname !== next) {
+      window.history.pushState({}, '', next);
+    }
+    setPath(next);
+    setDrawerOpen(false);
+    if (next !== '/chat') {
+      chatViewRef.current = 'list';
+      setChatView('list');
+    }
+  }, []);
+
+  const showConversation = useCallback((value) => {
+    chatViewRef.current = value;
+    setChatView(value);
   }, []);
 
   const markRead = useCallback(async (id) => {
@@ -88,7 +112,7 @@ export default function App() {
     if (active && active !== activeRef.current) {
       activeRef.current = active;
       setActiveId(active);
-      if (viewRef.current === 'chat') {
+      if (chatViewRef.current === 'conversation') {
         fetch(`/api/messages?session=${active}`, { cache: 'no-store' })
           .then((response) => response.json())
           .then((payload) => {
@@ -128,6 +152,7 @@ export default function App() {
           setBot(data.bot || { id: '', name: 'AstrBot' });
           setTheme({ ...EMPTY_THEME, ...(data.theme || {}) });
           setSessions(Array.isArray(data.sessions) ? data.sessions : []);
+          setVersion(data.version || '');
           activeRef.current = Number(data.active || 0);
           setActiveId(activeRef.current);
           setAuthState('chat');
@@ -143,12 +168,15 @@ export default function App() {
     };
   }, []);
 
-  // 安卓物理返回键 / 浏览器后退：从对话回到列表
+  // 浏览器/安卓返回键：回到上一个路由，并把聊天从对话退回列表
   useEffect(() => {
-    const onPop = () => goTo('list');
+    const onPop = () => {
+      setPath(normalizePath(window.location.pathname));
+      showConversation('list');
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, [goTo]);
+  }, [showConversation]);
 
   const openSession = useCallback(
     async (id) => {
@@ -172,23 +200,24 @@ export default function App() {
         setSessions((prev) =>
           prev.map((item) => (item.id === id ? { ...item, unread: 0 } : item))
         );
-        goTo('chat');
-        window.history.pushState({ view: 'chat' }, '');
+        showConversation('conversation');
+        window.history.pushState({ chat: 'conversation' }, '', '/chat');
+        setPath('/chat');
         markRead(id);
       } catch (error) {
         showToast('打开会话失败，请重试');
       }
     },
-    [goTo, markRead, showToast]
+    [markRead, showConversation, showToast]
   );
 
   const goBack = useCallback(() => {
-    if (window.history.state && window.history.state.view === 'chat') {
+    if (window.history.state && window.history.state.chat === 'conversation') {
       window.history.back();
     } else {
-      goTo('list');
+      showConversation('list');
     }
-  }, [goTo]);
+  }, [showConversation]);
 
   useEffect(() => {
     if (authState !== 'chat') return undefined;
@@ -207,7 +236,7 @@ export default function App() {
         if (payload.bot) setBot(payload.bot);
         if (payload.theme) setTheme({ ...EMPTY_THEME, ...payload.theme });
         setUpstream(Boolean(payload.upstream));
-        if (viewRef.current === 'chat') {
+        if (chatViewRef.current === 'conversation') {
           setMessages(Array.isArray(payload.messages) ? payload.messages : []);
         }
         setTyping(Boolean(payload.typing));
@@ -231,7 +260,8 @@ export default function App() {
         setSessions((prev) =>
           prev.map((item) => {
             if (item.id !== sid) return item;
-            const inChat = isActive && viewRef.current === 'chat';
+            const inChat =
+              isActive && chatViewRef.current === 'conversation';
             const unread = inChat
               ? 0
               : message.direction === 'bot'
@@ -254,7 +284,7 @@ export default function App() {
           );
           if (message.direction === 'bot') {
             setTyping(false);
-            if (viewRef.current === 'chat') {
+            if (chatViewRef.current === 'conversation') {
               clearTimeout(readTimer.current);
               readTimer.current = setTimeout(() => markRead(sid), 800);
             }
@@ -371,9 +401,9 @@ export default function App() {
     setBot(meData.bot || { id: '', name: 'AstrBot' });
     setTheme({ ...EMPTY_THEME, ...(meData.theme || {}) });
     setSessions(Array.isArray(meData.sessions) ? meData.sessions : []);
+    setVersion(meData.version || '');
     activeRef.current = Number(meData.active || 0);
     setActiveId(activeRef.current);
-    goTo('list');
     setAuthState('chat');
   };
 
@@ -388,14 +418,14 @@ export default function App() {
     setUpstream(false);
     setTyping(false);
     setQuote(null);
-    setSettingsOpen(false);
     setEditorOpen(false);
     setTheme(EMPTY_THEME);
     setBot({ id: '', name: 'AstrBot' });
     setSessions([]);
     activeRef.current = 0;
     setActiveId(0);
-    goTo('list');
+    showConversation('list');
+    navigate('/');
     if (wsRef.current) wsRef.current.close();
   };
 
@@ -470,67 +500,111 @@ export default function App() {
     ...theme,
     bot_avatar: activeSession?.avatar || theme.bot_avatar,
   };
+  const conversation = chatView === 'conversation';
+
+  const chatPage = (
+    <div className="flex min-h-0 flex-1">
+      <div
+        className={[
+          'min-h-0 flex-col bg-white dark:bg-[#1B1B1F]',
+          conversation
+            ? 'hidden md:flex md:w-[340px] md:shrink-0 md:border-r md:border-[#E5E5E5] dark:md:border-[#2C2C30] lg:w-[380px]'
+            : 'flex flex-1 md:flex-none md:w-[340px] md:shrink-0 md:border-r md:border-[#E5E5E5] dark:md:border-[#2C2C30] lg:w-[380px]',
+        ].join(' ')}
+      >
+        <SessionList
+          sessions={sessions}
+          theme={theme}
+          onOpen={openSession}
+          onOpenMenu={() => setDrawerOpen(true)}
+          onCreate={() => {
+            setEditorSession(null);
+            setEditorOpen(true);
+          }}
+        />
+      </div>
+
+      <div
+        className={[
+          'min-h-0 flex-1 flex-col',
+          conversation ? 'flex' : 'hidden md:flex',
+        ].join(' ')}
+      >
+        {conversation ? (
+          <>
+            <ChatHeader
+              bot={bot}
+              upstream={upstream}
+              onBack={goBack}
+              onOpenSettings={() => {
+                setEditorSession(activeSession);
+                setEditorOpen(true);
+              }}
+            />
+            <MessageList
+              messages={messages}
+              theme={chatTheme}
+              typing={typing}
+              dark={dark}
+              onQuote={setQuote}
+              onLightbox={setLightbox}
+              onRetry={retry}
+            />
+            <Composer
+              onSend={send}
+              onUploadImage={uploadImage}
+              onToast={showToast}
+              quote={quote}
+              onClearQuote={() => setQuote(null)}
+            />
+          </>
+        ) : (
+          <div className="flex flex-1 items-center justify-center bg-[#F2F3F5] text-[13px] text-[#999] dark:bg-[#1B1B1F] dark:text-[#777]">
+            选择一个会话开始聊天
+          </div>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <>
       <div className="fixed inset-0 bg-[#F2F3F5] dark:bg-[#1B1B1F]" aria-hidden="true" />
       <div className={frameClass}>
-        <div
-          className={[
-            'min-h-0 flex-col bg-white dark:bg-[#1B1B1F]',
-            view === 'chat'
-              ? 'hidden md:flex md:w-[360px] md:shrink-0 md:border-r md:border-[#E5E5E5] dark:md:border-[#2C2C30] lg:w-[420px]'
-              : 'flex flex-1',
-          ].join(' ')}
+        <Shell
+          path={path}
+          onNavigate={navigate}
+          drawerOpen={drawerOpen}
+          onCloseDrawer={() => setDrawerOpen(false)}
         >
-          <SessionList
-            sessions={sessions}
-            theme={theme}
-            onOpen={openSession}
-            onCreate={() => {
-              setEditorSession(null);
-              setEditorOpen(true);
-            }}
-          />
-        </div>
-
-        <div
-          className={[
-            'min-h-0 flex-1 flex-col',
-            view === 'chat' ? 'flex' : 'hidden md:flex',
-          ].join(' ')}
-        >
-          {view === 'chat' ? (
-            <>
-              <ChatHeader
-                bot={bot}
-                upstream={upstream}
-                onBack={goBack}
-                onOpenSettings={() => setSettingsOpen(true)}
-              />
-              <MessageList
-                messages={messages}
-                theme={chatTheme}
-                typing={typing}
-                dark={dark}
-                onQuote={setQuote}
-                onLightbox={setLightbox}
-                onRetry={retry}
-              />
-              <Composer
-                onSend={send}
-                onUploadImage={uploadImage}
-                onToast={showToast}
-                quote={quote}
-                onClearQuote={() => setQuote(null)}
-              />
-            </>
-          ) : (
-            <div className="flex flex-1 items-center justify-center bg-[#F2F3F5] text-[13px] text-[#999] dark:bg-[#1B1B1F] dark:text-[#777]">
-              选择一个会话开始聊天
-            </div>
-          )}
-        </div>
+          {path === '/' ? (
+            <WelcomePage
+              version={version}
+              upstream={upstream}
+              sessions={sessions}
+              me={me}
+              bot={bot}
+              onOpenMenu={() => setDrawerOpen(true)}
+              onNavigate={navigate}
+            />
+          ) : null}
+          {path === '/logs' ? (
+            <LogsPage onOpenMenu={() => setDrawerOpen(true)} />
+          ) : null}
+          {path === '/chat' ? chatPage : null}
+          {path === '/settings' ? (
+            <SettingsPage
+              theme={theme}
+              dark={dark}
+              version={version}
+              onToggleDark={() => setDark((value) => !value)}
+              onTheme={applyTheme}
+              onToast={showToast}
+              onLogout={logout}
+              onOpenMenu={() => setDrawerOpen(true)}
+            />
+          ) : null}
+        </Shell>
       </div>
 
       <SessionEditor
@@ -543,22 +617,6 @@ export default function App() {
         onClose={() => setEditorOpen(false)}
         onSaved={applySessions}
         onToast={showToast}
-      />
-
-      <SettingsSheet
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        theme={theme}
-        dark={dark}
-        onToggleDark={() => setDark((value) => !value)}
-        onTheme={applyTheme}
-        onLogout={logout}
-        onToast={showToast}
-        onOpenSessionSettings={() => {
-          setSettingsOpen(false);
-          setEditorSession(activeSession);
-          setEditorOpen(true);
-        }}
       />
 
       <Toast text={toast} />

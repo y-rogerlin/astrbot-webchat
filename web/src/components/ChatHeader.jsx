@@ -29,7 +29,7 @@ export default function ChatHeader({ bot, upstream, onBack, onOpenSettings }) {
       <button
         type="button"
         onClick={onOpenSettings}
-        aria-label="菜单"
+        aria-label="本会话设置"
         className="ml-auto grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#333] hover:bg-[#F2F3F5] dark:text-[#DDD] dark:hover:bg-[#2C2C30]"
       >
         <svg

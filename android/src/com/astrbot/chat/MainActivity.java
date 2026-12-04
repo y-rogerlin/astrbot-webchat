@@ -212,11 +212,24 @@ public class MainActivity extends Activity {
             showServerDialog(false);
             return;
         }
-        homeUrl = normalized;
+        homeUrl = chatUrl(normalized);
         Uri parsed = Uri.parse(homeUrl);
         homeHost = parsed.getHost() == null ? "" : parsed.getHost();
         hideError();
         webView.loadUrl(homeUrl);
+    }
+
+    /**
+     * The shell only exposes the chat page; welcome/logs/settings are web-only.
+     * A path typed by the user (e.g. behind a sub-path reverse proxy) is kept.
+     */
+    private String chatUrl(String baseUrl) {
+        Uri uri = Uri.parse(baseUrl);
+        String path = uri.getPath();
+        if (path == null || path.isEmpty() || "/".equals(path)) {
+            return baseUrl.replaceAll("/+$", "") + "/chat";
+        }
+        return baseUrl;
     }
 
     private void showServerDialog(boolean firstRun) {

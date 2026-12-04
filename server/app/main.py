@@ -8,6 +8,10 @@ owns its own bot identity (self_id), endpoint and peer user, and its own history
 from __future__ import annotations
 
 import asyncio
+import base64
+import collections
+import hashlib
+import hmac
 import itertools
 import json
 import logging
@@ -36,6 +40,50 @@ STATIC_DIR = Path(
     os.environ.get("STATIC_DIR", str(Path(__file__).resolve().parent / "static"))
 )
 log = logging.getLogger("webchat")
+
+APP_VERSION = "1.1.0"
+LOG_BUFFER: collections.deque[dict[str, Any]] = collections.deque(maxlen=300)
+
+
+class RingLogHandler(logging.Handler):
+    """Keep the most recent log records for the /logs page."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            LOG_BUFFER.append(
+                {
+                    "time": record.created,
+                    "level": record.levelname,
+                    "name": record.name,
+                    "message": record.getMessage(),
+                }
+            )
+        except Exception:  # pragma: no cover - never break logging
+            pass
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
+    return "pbkdf2_sha256$200000${}${}".format(
+        base64.b64encode(salt).decode("ascii"),
+        base64.b64encode(digest).decode("ascii"),
+    )
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        algo, iterations, salt_b64, digest_b64 = stored.split("$")
+        if algo != "pbkdf2_sha256":
+            return False
+        salt = base64.b64decode(salt_b64)
+        expected = base64.b64decode(digest_b64)
+        digest = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt, int(iterations)
+        )
+        return hmac.compare_digest(digest, expected)
+    except Exception:
+        return False
 
 ALLOWED_IMAGE_TYPES = {
     "image/png": ".png",
@@ -96,6 +144,7 @@ class AppContext:
         self.store = Store(config.DATA_DIR / "webchat.db")
         self.hub = Hub()
         self.auth = Auth(config.WEBCHAT_PASSWORD, config.DATA_DIR)
+        self.password_hash = ""
         # session id -> OneBot client / live status
         self.conns: dict[int, OneBotClient] = {}
         self.status: dict[int, bool] = {}
@@ -113,6 +162,8 @@ class AppContext:
 
     async def bootstrap(self) -> None:
         """Create the first session from environment values on a fresh install."""
+        values = await self.store.get_settings()
+        self.password_hash = values.get("webchat.password_hash") or ""
         sessions = await self.store.sessions()
         if not sessions:
             values = await self.store.get_settings()
@@ -150,6 +201,14 @@ class AppContext:
 
     async def set_active(self, session_id: int) -> None:
         await self.store.set_setting("active_session", str(int(session_id)))
+
+    async def check_password(self, password: str) -> bool:
+        """A password changed in the UI wins over the WEBCHAT_PASSWORD default."""
+        if self.password_hash:
+            return verify_password(password, self.password_hash)
+        return hmac.compare_digest(
+            password.encode("utf-8"), config.WEBCHAT_PASSWORD.encode("utf-8")
+        )
 
     # ------------------------------------------------------------ connection
 
@@ -898,10 +957,50 @@ def _ctx(request: web.Request) -> AppContext:
     return request.app["ctx"]
 
 
-async def index(request: web.Request) -> web.StreamResponse:
+async def spa(request: web.Request) -> web.StreamResponse:
+    """Serve the single-page app for every UI route."""
     return web.FileResponse(
         STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"}
     )
+
+
+async def logs_api(request: web.Request) -> web.StreamResponse:
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    level = (request.query.get("level") or "").upper()
+    try:
+        limit = max(1, min(int(request.query.get("limit") or 200), 300))
+    except (TypeError, ValueError):
+        limit = 200
+    entries = list(LOG_BUFFER)
+    if level in ("INFO", "WARNING", "ERROR"):
+        entries = [entry for entry in entries if entry["level"] == level]
+    return web.json_response({"ok": True, "logs": entries[-limit:]})
+
+
+async def change_password(request: web.Request) -> web.StreamResponse:
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "请求格式错误"}, status=400)
+    if not isinstance(data, dict):
+        return web.json_response({"ok": False, "error": "请求格式错误"}, status=400)
+    current = str(data.get("current") or "")
+    new_password = str(data.get("next") or "")
+    if len(new_password) < 6:
+        return web.json_response(
+            {"ok": False, "error": "新密码至少 6 位"}, status=400
+        )
+    if not await ctx.check_password(current):
+        return web.json_response({"ok": False, "error": "当前密码错误"}, status=403)
+    ctx.password_hash = hash_password(new_password)
+    await ctx.store.set_setting("webchat.password_hash", ctx.password_hash)
+    log.info("webchat password updated")
+    return web.json_response({"ok": True})
 
 
 async def health(request: web.Request) -> web.StreamResponse:
@@ -930,9 +1029,11 @@ async def login(request: web.Request) -> web.StreamResponse:
     except Exception:
         return web.json_response({"ok": False, "error": "请求格式错误"}, status=400)
     password = str(data.get("password") or "") if isinstance(data, dict) else ""
-    if not ctx.auth.check_password(password):
+    if not await ctx.check_password(password):
+        log.warning("login failed from %s", ip)
         return web.json_response({"ok": False, "error": "密码错误"}, status=403)
     ctx.auth.reset_attempts(ip)
+    log.info("login ok from %s", ip)
     response = web.json_response({"ok": True})
     response.set_cookie(
         ctx.auth.COOKIE,
@@ -962,6 +1063,7 @@ async def me(request: web.Request) -> web.StreamResponse:
         {
             "authenticated": True,
             "active": active,
+            "version": APP_VERSION,
             "sessions": state["sessions"],
             "me": (
                 {"id": str(session["user_id"]), "name": session["user_name"]}
@@ -1017,8 +1119,9 @@ async def session_create(request: web.Request) -> web.StreamResponse:
     session = await ctx.store.session(session_id)
     if session is not None:
         await ctx.start_conn(session)
-    if not await ctx.active_id() or len(await ctx.store.sessions()) == 1:
+    if len(await ctx.store.sessions()) == 1:
         await ctx.set_active(session_id)
+    log.info("session created: %s (%s)", fields["name"], session_id)
     await ctx.broadcast_sessions()
     state = await ctx.sessions_state()
     return web.json_response(
@@ -1055,6 +1158,7 @@ async def session_update(request: web.Request) -> web.StreamResponse:
         str(fields[key]) != str(existing.get(key) or "") for key in CONNECTION_KEYS
     ):
         await ctx.restart_conn(updated)
+    log.info("session updated: %s", session_id)
     await ctx.broadcast_sessions()
     state = await ctx.sessions_state()
     return web.json_response({"ok": True, **state})
@@ -1076,6 +1180,7 @@ async def session_delete(request: web.Request) -> web.StreamResponse:
     await ctx.store.delete_session(session_id)
     if session.get("avatar"):
         (AVATAR_DIR / session["avatar"]).unlink(missing_ok=True)
+    log.info("session deleted: %s (%s)", session.get("name"), session_id)
     remaining = await ctx.store.sessions()
     active = await ctx.active_id()
     if active == session_id or not remaining:
@@ -1531,11 +1636,16 @@ def create_app() -> web.Application:
         middlewares=[security_headers],
     )
     app["ctx"] = ctx
-    app.router.add_get("/", index)
+    app.router.add_get("/", spa)
+    app.router.add_get("/chat", spa)
+    app.router.add_get("/logs", spa)
+    app.router.add_get("/settings", spa)
     app.router.add_get("/healthz", health)
     app.router.add_post("/api/login", login)
     app.router.add_post("/api/logout", logout)
     app.router.add_get("/api/me", me)
+    app.router.add_get("/api/logs", logs_api)
+    app.router.add_post("/api/password", change_password)
     app.router.add_get("/api/sessions", sessions_list)
     app.router.add_post("/api/sessions", session_create)
     app.router.add_put("/api/sessions/{id}", session_update)
@@ -1566,6 +1676,7 @@ def main() -> None:
         level=os.environ.get("LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    logging.getLogger().addHandler(RingLogHandler())
     app = create_app()
     web.run_app(app, host="0.0.0.0", port=config.PORT, access_log=None)
 
