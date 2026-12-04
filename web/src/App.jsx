@@ -517,6 +517,7 @@ export default function App() {
   const chatTheme = {
     ...theme,
     bot_avatar: activeSession?.avatar || theme.bot_avatar,
+    user_avatar: activeSession?.user_avatar || theme.user_avatar,
   };
   const conversation = chatView === 'conversation';
 

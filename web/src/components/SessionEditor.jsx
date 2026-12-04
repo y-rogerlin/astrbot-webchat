@@ -17,8 +17,9 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [avatarOverride, setAvatarOverride] = useState(null);
+  const [overrides, setOverrides] = useState({ bot: null, user: null });
   const fileRef = useRef(null);
+  const slotRef = useRef('bot');
 
   // Depend on the session id only: refreshing the session object (e.g. after an
   // avatar upload) must not wipe text the user is still editing.
@@ -27,7 +28,7 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
     setError('');
     setBusy(false);
     setConfirmDelete(false);
-    setAvatarOverride(null);
+    setOverrides({ bot: null, user: null });
     if (session) {
       setForm({
         id: session.id,
@@ -87,25 +88,31 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
     }
   };
 
-  const uploadAvatar = async (file) => {
+  const uploadAvatar = async (file, slot = 'bot') => {
     if (!file || !form.id) return;
     const body = new FormData();
     body.append('file', file, file.name || 'image');
     setBusy(true);
     try {
-      const response = await fetch(`/api/sessions/${form.id}/avatar`, {
-        method: 'POST',
-        body,
-      });
+      const response = await fetch(
+        `/api/sessions/${form.id}/avatar?slot=${slot}`,
+        {
+          method: 'POST',
+          body,
+        }
+      );
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.ok) {
         onToast(data.error || '上传失败');
         return;
       }
       const updated = (data.sessions || []).find((item) => item.id === form.id);
-      setAvatarOverride(
-        updated && updated.avatar ? `${updated.avatar}?v=${Date.now()}` : null
-      );
+      const field = slot === 'user' ? 'user_avatar' : 'avatar';
+      setOverrides((prev) => ({
+        ...prev,
+        [slot]:
+          updated && updated[field] ? `${updated[field]}?v=${Date.now()}` : null,
+      }));
       onToast('头像已更新');
       onSaved?.(data);
     } finally {
@@ -113,19 +120,20 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
     }
   };
 
-  const resetAvatar = async () => {
+  const resetAvatar = async (slot = 'bot') => {
     if (!form.id) return;
     setBusy(true);
     try {
-      const response = await fetch(`/api/sessions/${form.id}/avatar/reset`, {
-        method: 'POST',
-      });
+      const response = await fetch(
+        `/api/sessions/${form.id}/avatar/reset?slot=${slot}`,
+        { method: 'POST' }
+      );
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.ok) {
         onToast(data.error || '操作失败');
         return;
       }
-      setAvatarOverride(null);
+      setOverrides((prev) => ({ ...prev, [slot]: null }));
       onToast('已改用全局头像');
       onSaved?.(data);
     } finally {
@@ -157,8 +165,11 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
 
   const inputClass =
     'h-10 w-full rounded-lg bg-[#F0F1F5] px-3 text-[14px] text-[#1F2329] outline-none placeholder:text-[#999] dark:bg-[#2C2C30] dark:text-[#F2F3F5]';
-  const avatarUrl =
-    avatarOverride || (session && session.avatar ? session.avatar : null);
+  const avatarFor = (slot) => {
+    if (overrides[slot]) return overrides[slot];
+    if (!session) return null;
+    return (slot === 'user' ? session.user_avatar : session.avatar) || null;
+  };
 
   return (
     <div
@@ -185,28 +196,70 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
         </div>
 
         {form.id ? (
-          <div className="flex items-center gap-3 pb-2">
-            <Avatar url={avatarUrl} fallback={(form.bot_name || 'A').slice(0, 1)} tone="bot" size="lg" />
-            <div>
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                disabled={busy}
-                className="rounded-md bg-[#F0F1F5] px-3 py-1.5 text-[12px] text-[#555] disabled:opacity-40 dark:bg-[#2C2C30] dark:text-[#CCC]"
-              >
-                更换头像
-              </button>
-              <button
-                type="button"
-                onClick={resetAvatar}
-                disabled={busy || !session?.avatar}
-                className="ml-2 rounded-md bg-[#F0F1F5] px-3 py-1.5 text-[12px] text-[#555] disabled:opacity-40 dark:bg-[#2C2C30] dark:text-[#CCC]"
-              >
-                用全局默认
-              </button>
-              <div className="mt-1 text-[11px] text-[#999] dark:text-[#888]">
-                不设置时使用「设置 → 外观」里的全局机器人头像
+          <div className="pb-2">
+            <div className="flex items-center gap-3 py-2">
+              <Avatar
+                url={avatarFor('bot')}
+                fallback={(form.bot_name || '机').slice(0, 1)}
+                tone="bot"
+                size="lg"
+              />
+              <div>
+                <div className="text-[12px] text-[#666] dark:text-[#AAA]">机器人头像</div>
+                <div className="mt-1 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      slotRef.current = 'bot';
+                      fileRef.current?.click();
+                    }}
+                    disabled={busy}
+                    className="rounded-md bg-[#F0F1F5] px-3 py-1.5 text-[12px] text-[#555] disabled:opacity-40 dark:bg-[#2C2C30] dark:text-[#CCC]"
+                  >
+                    更换
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => resetAvatar('bot')}
+                    disabled={busy || !session?.avatar}
+                    className="rounded-md bg-[#F0F1F5] px-3 py-1.5 text-[12px] text-[#555] disabled:opacity-40 dark:bg-[#2C2C30] dark:text-[#CCC]"
+                  >
+                    用全局默认
+                  </button>
+                </div>
               </div>
+            </div>
+
+            <div className="flex items-center gap-3 py-2">
+              <Avatar url={avatarFor('user')} fallback="我" tone="user" size="lg" />
+              <div>
+                <div className="text-[12px] text-[#666] dark:text-[#AAA]">我的头像</div>
+                <div className="mt-1 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      slotRef.current = 'user';
+                      fileRef.current?.click();
+                    }}
+                    disabled={busy}
+                    className="rounded-md bg-[#F0F1F5] px-3 py-1.5 text-[12px] text-[#555] disabled:opacity-40 dark:bg-[#2C2C30] dark:text-[#CCC]"
+                  >
+                    更换
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => resetAvatar('user')}
+                    disabled={busy || !session?.user_avatar}
+                    className="rounded-md bg-[#F0F1F5] px-3 py-1.5 text-[12px] text-[#555] disabled:opacity-40 dark:bg-[#2C2C30] dark:text-[#CCC]"
+                  >
+                    用全局默认
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="text-[11px] text-[#999] dark:text-[#888]">
+              不设置时使用「设置 → 外观」里的全局头像
             </div>
             <input
               ref={fileRef}
@@ -214,7 +267,7 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
               accept="image/png,image/jpeg,image/gif,image/webp,image/bmp"
               hidden
               onChange={(event) => {
-                uploadAvatar(event.target.files?.[0]);
+                uploadAvatar(event.target.files?.[0], slotRef.current);
                 event.target.value = '';
               }}
             />
@@ -233,7 +286,7 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
         <div className="mt-3 grid grid-cols-2 gap-3">
           <div>
             <label className="block text-[12px] text-[#666] dark:text-[#AAA]">
-              self_id（机器人 QQ）
+              self_id（机器人）
             </label>
             <input
               value={form.self_id}

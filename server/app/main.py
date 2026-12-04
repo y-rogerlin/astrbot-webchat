@@ -297,6 +297,11 @@ class AppContext:
             "avatar": (
                 f"/session-avatar/{session['avatar']}" if session["avatar"] else None
             ),
+            "user_avatar": (
+                f"/session-avatar/{session['user_avatar']}"
+                if session.get("user_avatar")
+                else None
+            ),
             "has_token": bool(session["access_token"]),
             "upstream": self.status.get(int(session["id"]), False),
             "state": self.states.get(int(session["id"]), "connecting"),
@@ -1207,6 +1212,8 @@ async def session_delete(request: web.Request) -> web.StreamResponse:
     await ctx.store.delete_session(session_id)
     if session.get("avatar"):
         (AVATAR_DIR / session["avatar"]).unlink(missing_ok=True)
+    if session.get("user_avatar"):
+        (AVATAR_DIR / session["user_avatar"]).unlink(missing_ok=True)
     log.info("session deleted: %s (%s)", session.get("name"), session_id)
     remaining = await ctx.store.sessions()
     active = await ctx.active_id()
@@ -1273,6 +1280,10 @@ async def session_avatar(request: web.Request) -> web.StreamResponse:
     session = await ctx.store.session(session_id)
     if session is None:
         return web.json_response({"ok": False, "error": "会话不存在"}, status=404)
+    slot = request.query.get("slot", "bot")
+    if slot not in ("bot", "user"):
+        return web.json_response({"ok": False, "error": "未知的头像类型"}, status=400)
+    field = "user_avatar" if slot == "user" else "avatar"
     if not request.content_type.startswith("multipart/"):
         return web.json_response({"ok": False, "error": "需要上传文件"}, status=400)
 
@@ -1320,8 +1331,8 @@ async def session_avatar(request: web.Request) -> web.StreamResponse:
             target.unlink(missing_ok=True)
             return web.json_response({"ok": False, "error": "空文件"}, status=400)
 
-        old = session.get("avatar") or ""
-        await ctx.store.set_avatar(session_id, name)
+        old = session.get(field) or ""
+        await ctx.store.set_avatar(session_id, name, slot)
         if old:
             (AVATAR_DIR / old).unlink(missing_ok=True)
         await ctx.broadcast_sessions()
@@ -1343,8 +1354,12 @@ async def session_avatar_reset(request: web.Request) -> web.StreamResponse:
     session = await ctx.store.session(session_id)
     if session is None:
         return web.json_response({"ok": False, "error": "会话不存在"}, status=404)
-    old = session.get("avatar") or ""
-    await ctx.store.set_avatar(session_id, "")
+    slot = request.query.get("slot", "bot")
+    if slot not in ("bot", "user"):
+        return web.json_response({"ok": False, "error": "未知的头像类型"}, status=400)
+    field = "user_avatar" if slot == "user" else "avatar"
+    old = session.get(field) or ""
+    await ctx.store.set_avatar(session_id, "", slot)
     if old:
         (AVATAR_DIR / old).unlink(missing_ok=True)
     log.info("session avatar reset: %s", session_id)

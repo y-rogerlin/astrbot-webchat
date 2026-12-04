@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_name TEXT NOT NULL DEFAULT '',
     bot_name TEXT NOT NULL DEFAULT '',
     avatar TEXT NOT NULL DEFAULT '',
+    user_avatar TEXT NOT NULL DEFAULT '',
     last_read_id INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL
 );
@@ -81,6 +82,7 @@ def _row_to_session(row: sqlite3.Row) -> dict[str, Any]:
         "user_name": row["user_name"] or "",
         "bot_name": row["bot_name"] or "",
         "avatar": row["avatar"] or "",
+        "user_avatar": row["user_avatar"] or "",
         "last_read_id": row["last_read_id"] or 0,
         "created_at": row["created_at"],
     }
@@ -125,6 +127,10 @@ class Store:
         if "avatar" not in session_columns:
             self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"
+            )
+        if "user_avatar" not in session_columns:
+            self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN user_avatar TEXT NOT NULL DEFAULT ''"
             )
         if "last_read_id" not in session_columns:
             self._conn.execute(
@@ -228,10 +234,11 @@ class Store:
             self._conn.commit()
             return int(cursor.rowcount or 0)
 
-    async def set_avatar(self, session_id: int, name: str) -> None:
+    async def set_avatar(self, session_id: int, name: str, slot: str = "bot") -> None:
+        column = "user_avatar" if slot == "user" else "avatar"
         async with self._lock:
             self._conn.execute(
-                "UPDATE sessions SET avatar = ? WHERE id = ?",
+                f"UPDATE sessions SET {column} = ? WHERE id = ?",
                 (name, int(session_id)),
             )
             self._conn.commit()
