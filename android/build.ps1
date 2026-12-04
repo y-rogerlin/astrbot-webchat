@@ -4,7 +4,9 @@ param(
     [string]$KeystorePassword = $env:KEYSTORE_PASSWORD
 )
 
-$ErrorActionPreference = "Stop"
+# Native tools (javac/aapt2/d8) write warnings to stderr; keep going and rely on
+# the explicit $LASTEXITCODE checks after every step instead.
+$ErrorActionPreference = "Continue"
 
 if (-not $SdkRoot) {
     throw "Set ANDROID_SDK_ROOT (or pass -SdkRoot) to an Android SDK with platform 34 and build-tools 34.0.0."
@@ -49,7 +51,7 @@ Write-Host "=== aapt2 link ==="
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 Write-Host "=== javac ==="
-& (Join-Path $jdk "bin\javac.exe") -encoding UTF-8 -source 8 -target 8 -classpath $androidJar -d (Join-Path $build "classes") (Join-Path $build "gen\com\astrbot\chat\R.java") (Join-Path $root "src\com\astrbot\chat\MainActivity.java")
+& (Join-Path $jdk "bin\javac.exe") -encoding UTF-8 -source 8 -target 8 -Xlint:-options -classpath $androidJar -d (Join-Path $build "classes") (Join-Path $build "gen\com\astrbot\chat\R.java") (Join-Path $root "src\com\astrbot\chat\MainActivity.java")
 if ($LASTEXITCODE -ne 0) { throw "javac failed" }
 
 Write-Host "=== jar ==="
