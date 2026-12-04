@@ -140,7 +140,8 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
-    localStorage.setItem('qq-dark', dark ? '1' : '0');
+    localStorage.setItem('webchat-dark', dark ? '1' : '0');
+    localStorage.removeItem('qq-dark');
     if (window.AstrBotApp && window.AstrBotApp.setDarkMode) {
       window.AstrBotApp.setDarkMode(dark);
     }

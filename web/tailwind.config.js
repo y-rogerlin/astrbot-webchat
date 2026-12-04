@@ -5,7 +5,7 @@ export default {
   theme: {
     extend: {
       colors: {
-        qq: {
+        brand: {
           blue: '#12B7F5',
           blueDark: '#1296DB',
           bg: '#F2F3F5',

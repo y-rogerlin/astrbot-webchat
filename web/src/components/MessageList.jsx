@@ -28,9 +28,9 @@ function Typing({ theme }) {
       <Avatar url={theme.bot_avatar} fallback="A" tone="bot" size="md" />
       <div className="rounded-xl bg-white px-3 py-2 dark:bg-[#2C2C30]">
         <div className="flex h-4 items-center gap-1">
-          <span className="qq-dot h-1.5 w-1.5 rounded-full bg-[#999]" />
-          <span className="qq-dot h-1.5 w-1.5 rounded-full bg-[#999]" style={{ animationDelay: '0.15s' }} />
-          <span className="qq-dot h-1.5 w-1.5 rounded-full bg-[#999]" style={{ animationDelay: '0.3s' }} />
+          <span className="typing-dot h-1.5 w-1.5 rounded-full bg-[#999]" />
+          <span className="typing-dot h-1.5 w-1.5 rounded-full bg-[#999]" style={{ animationDelay: '0.15s' }} />
+          <span className="typing-dot h-1.5 w-1.5 rounded-full bg-[#999]" style={{ animationDelay: '0.3s' }} />
         </div>
       </div>
     </div>
