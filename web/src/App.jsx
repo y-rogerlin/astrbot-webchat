@@ -445,7 +445,7 @@ export default function App() {
   };
 
   const frameClass =
-    'app-frame fixed inset-x-0 mx-auto flex w-full max-w-[480px] flex-col overflow-hidden bg-[#F2F3F5] dark:bg-[#1B1B1F] sm:border-x sm:border-[#E5E5E5] sm:dark:border-[#2C2C30]';
+    'app-frame fixed inset-x-0 mx-auto flex w-full max-w-[480px] flex-col overflow-hidden bg-[#F2F3F5] dark:bg-[#1B1B1F] sm:border-x sm:border-[#E5E5E5] sm:dark:border-[#2C2C30] md:max-w-[1000px] md:flex-row';
 
   if (authState === 'loading') {
     return (
@@ -475,32 +475,14 @@ export default function App() {
     <>
       <div className="fixed inset-0 bg-[#F2F3F5] dark:bg-[#1B1B1F]" aria-hidden="true" />
       <div className={frameClass}>
-        {view === 'chat' ? (
-          <>
-            <ChatHeader
-              bot={bot}
-              upstream={upstream}
-              onBack={goBack}
-              onOpenSettings={() => setSettingsOpen(true)}
-            />
-            <MessageList
-              messages={messages}
-              theme={chatTheme}
-              typing={typing}
-              dark={dark}
-              onQuote={setQuote}
-              onLightbox={setLightbox}
-              onRetry={retry}
-            />
-            <Composer
-              onSend={send}
-              onUploadImage={uploadImage}
-              onToast={showToast}
-              quote={quote}
-              onClearQuote={() => setQuote(null)}
-            />
-          </>
-        ) : (
+        <div
+          className={[
+            'min-h-0 flex-col bg-white dark:bg-[#1B1B1F]',
+            view === 'chat'
+              ? 'hidden md:flex md:w-[340px] md:shrink-0 md:border-r md:border-[#E5E5E5] dark:md:border-[#2C2C30]'
+              : 'flex flex-1',
+          ].join(' ')}
+        >
           <SessionList
             sessions={sessions}
             onOpen={openSession}
@@ -509,12 +491,54 @@ export default function App() {
               setEditorOpen(true);
             }}
           />
-        )}
+        </div>
+
+        <div
+          className={[
+            'min-h-0 flex-1 flex-col',
+            view === 'chat' ? 'flex' : 'hidden md:flex',
+          ].join(' ')}
+        >
+          {view === 'chat' ? (
+            <>
+              <ChatHeader
+                bot={bot}
+                upstream={upstream}
+                onBack={goBack}
+                onOpenSettings={() => setSettingsOpen(true)}
+              />
+              <MessageList
+                messages={messages}
+                theme={chatTheme}
+                typing={typing}
+                dark={dark}
+                onQuote={setQuote}
+                onLightbox={setLightbox}
+                onRetry={retry}
+              />
+              <Composer
+                onSend={send}
+                onUploadImage={uploadImage}
+                onToast={showToast}
+                quote={quote}
+                onClearQuote={() => setQuote(null)}
+              />
+            </>
+          ) : (
+            <div className="flex flex-1 items-center justify-center bg-[#F2F3F5] text-[13px] text-[#999] dark:bg-[#1B1B1F] dark:text-[#777]">
+              选择一个会话开始聊天
+            </div>
+          )}
+        </div>
       </div>
 
       <SessionEditor
         open={editorOpen}
-        session={editorSession}
+        session={
+          editorSession
+            ? sessions.find((item) => item.id === editorSession.id) || editorSession
+            : null
+        }
         onClose={() => setEditorOpen(false)}
         onSaved={applySessions}
         onToast={showToast}

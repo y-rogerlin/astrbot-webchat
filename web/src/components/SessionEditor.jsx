@@ -17,14 +17,17 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [avatarBust, setAvatarBust] = useState(0);
+  const [avatarOverride, setAvatarOverride] = useState(null);
   const fileRef = useRef(null);
 
+  // Depend on the session id only: refreshing the session object (e.g. after an
+  // avatar upload) must not wipe text the user is still editing.
   useEffect(() => {
     if (!open) return;
     setError('');
     setBusy(false);
     setConfirmDelete(false);
+    setAvatarOverride(null);
     if (session) {
       setForm({
         id: session.id,
@@ -39,7 +42,8 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
     } else {
       setForm({ ...EMPTY_FORM });
     }
-  }, [open, session]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, session?.id]);
 
   if (!open) return null;
 
@@ -98,7 +102,10 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
         onToast(data.error || '上传失败');
         return;
       }
-      setAvatarBust(Date.now());
+      const updated = (data.sessions || []).find((item) => item.id === form.id);
+      setAvatarOverride(
+        updated && updated.avatar ? `${updated.avatar}?v=${Date.now()}` : null
+      );
       onToast('头像已更新');
       onSaved?.(data);
     } finally {
@@ -130,7 +137,8 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
 
   const inputClass =
     'h-10 w-full rounded-lg bg-[#F0F1F5] px-3 text-[14px] text-[#1F2329] outline-none placeholder:text-[#999] dark:bg-[#2C2C30] dark:text-[#F2F3F5]';
-  const avatarUrl = session && session.avatar ? `${session.avatar}?v=${avatarBust}` : null;
+  const avatarUrl =
+    avatarOverride || (session && session.avatar ? session.avatar : null);
 
   return (
     <div

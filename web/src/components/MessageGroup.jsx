@@ -29,7 +29,7 @@ export default function MessageGroup({
         />
         <div
           className={[
-            'flex min-w-0 max-w-[calc(100%_-_44px)] flex-col',
+            'flex min-w-0 max-w-[80%] flex-col',
             isMe ? 'items-end' : 'items-start',
           ].join(' ')}
         >

@@ -5,7 +5,7 @@ export default function ChatHeader({ bot, upstream, onBack, onOpenSettings }) {
         type="button"
         onClick={onBack}
         aria-label="返回会话列表"
-        className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[#333] hover:bg-[#F2F3F5] dark:text-[#DDD] dark:hover:bg-[#2C2C30]"
+        className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[#333] hover:bg-[#F2F3F5] dark:text-[#DDD] dark:hover:bg-[#2C2C30] md:hidden"
       >
         <svg
           viewBox="0 0 24 24"

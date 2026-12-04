@@ -23,6 +23,34 @@ export function dayLabel(timestamp) {
   return date.getMonth() + 1 + '月' + date.getDate() + '日';
 }
 
+/**
+ * Centred timeline label, following the usual QQ/WeChat convention:
+ * today -> "14:32", yesterday -> "昨天 14:32", this year -> "9月12日 14:32",
+ * earlier -> "2025年9月12日 14:32".
+ */
+export function separatorLabel(timestamp) {
+  const date = new Date(timestamp * 1000);
+  const now = new Date();
+  const time = formatTime(timestamp);
+  const startOfDay = (value) =>
+    new Date(value.getFullYear(), value.getMonth(), value.getDate());
+  const days = Math.round((startOfDay(now) - startOfDay(date)) / 86400000);
+  if (days === 0) return time;
+  if (days === 1) return '昨天 ' + time;
+  if (date.getFullYear() === now.getFullYear()) {
+    return date.getMonth() + 1 + '月' + date.getDate() + '日 ' + time;
+  }
+  return (
+    date.getFullYear() +
+    '年' +
+    (date.getMonth() + 1) +
+    '月' +
+    date.getDate() +
+    '日 ' +
+    time
+  );
+}
+
 export function previewText(segments) {
   const parts = [];
   for (const segment of segments || []) {

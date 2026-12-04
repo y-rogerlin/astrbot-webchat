@@ -1,19 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Avatar from './Avatar';
 import MessageGroup from './MessageGroup';
-import { dayKey, dayLabel, formatTime } from '../lib/format';
+import { dayKey, separatorLabel } from '../lib/format';
 
-function DaySeparator({ label }) {
-  return (
-    <div className="py-3 text-center text-[11px] text-[#999] dark:text-[#888]">
-      {label}
-    </div>
-  );
-}
+// QQ/WeChat 惯例：跨天或间隔超过 5 分钟才插入一条居中时间线
+const SEPARATOR_GAP = 5 * 60;
 
 function TimeSeparator({ label }) {
   return (
-    <div className="py-2 text-center text-[11px] text-[#999] dark:text-[#888]">
+    <div className="py-3 text-center text-[11px] text-[#999] dark:text-[#888]">
       {label}
     </div>
   );
@@ -142,10 +137,14 @@ export default function MessageList({
   for (const group of groups) {
     const day = dayKey(group.startTime);
     const newDay = day !== previousDay;
-    if (newDay) {
-      items.push(<DaySeparator key={'day-' + group.id} label={dayLabel(group.startTime)} />);
-    } else if (previousGroup && group.startTime - previousGroup.endTime > 30 * 60) {
-      items.push(<TimeSeparator key={'time-' + group.id} label={formatTime(group.startTime)} />);
+    const gap = previousGroup ? group.startTime - previousGroup.endTime : Infinity;
+    if (!previousGroup || newDay || gap >= SEPARATOR_GAP) {
+      items.push(
+        <TimeSeparator
+          key={'sep-' + group.id}
+          label={separatorLabel(group.startTime)}
+        />
+      );
     }
 
     items.push(
