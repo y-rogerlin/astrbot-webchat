@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 const RECALL_WINDOW = 60;
 
@@ -49,17 +49,27 @@ const ICONS = {
 
 export default function MessageActions({ state, onClose, onAction }) {
   const panelRef = useRef(null);
+  const closeTimer = useRef(null);
   const [pos, setPos] = useState(null);
+  const [shown, setShown] = useState(false);
+  const [closing, setClosing] = useState(false);
 
   useLayoutEffect(() => {
     if (!state || !panelRef.current) {
       setPos(null);
-      return;
+      setShown(false);
+      setClosing(false);
+      return undefined;
     }
     const panel = panelRef.current;
     const width = panel.offsetWidth;
     const height = panel.offsetHeight;
-    const rect = state.rect || { left: window.innerWidth / 2, width: 0, top: 0, bottom: 0 };
+    const rect = state.rect || {
+      left: window.innerWidth / 2,
+      width: 0,
+      top: 0,
+      bottom: 0,
+    };
     const anchorX = rect.left + rect.width / 2;
     const left = Math.max(
       8,
@@ -77,7 +87,20 @@ export default function MessageActions({ state, onClose, onAction }) {
       above,
       arrow: Math.max(16, Math.min(anchorX - left, width - 16)),
     });
+    setShown(false);
+    setClosing(false);
+    const frame = requestAnimationFrame(() => setShown(true));
+    return () => cancelAnimationFrame(frame);
   }, [state]);
+
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
+
+  const close = useCallback(() => {
+    if (closing) return;
+    setClosing(true);
+    clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => onClose?.(), 140);
+  }, [closing, onClose]);
 
   if (!state) return null;
   const { message } = state;
@@ -93,8 +116,18 @@ export default function MessageActions({ state, onClose, onAction }) {
   items.push({ key: 'delete', label: '删除', icon: 'delete' });
   items.push({ key: 'multi', label: '多选', icon: 'multi' });
 
+  const choose = (key) => {
+    if (closing) return;
+    setClosing(true);
+    clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => onAction(key, message), 130);
+  };
+
+  const open = shown && !closing;
+  const offset = pos && pos.above ? 8 : -8;
+
   return (
-    <div className="fixed inset-0 z-[78]" onClick={onClose}>
+    <div className="fixed inset-0 z-[78]" onClick={close}>
       <div
         ref={panelRef}
         onClick={(event) => event.stopPropagation()}
@@ -102,7 +135,14 @@ export default function MessageActions({ state, onClose, onAction }) {
           position: 'fixed',
           top: pos ? pos.top : -9999,
           left: pos ? pos.left : -9999,
-          opacity: pos ? 1 : 0,
+          transformOrigin: pos && pos.above ? '50% 100%' : '50% 0%',
+          transform: open
+            ? 'scale(1) translateY(0)'
+            : `scale(0.82) translateY(${offset}px)`,
+          opacity: open ? 1 : 0,
+          transition:
+            'transform 200ms cubic-bezier(0.2, 1.05, 0.35, 1), opacity 140ms ease-out',
+          willChange: 'transform, opacity',
         }}
         className="w-[min(300px,calc(100vw_-_16px))] rounded-xl bg-[#4C4C4C]/95 px-2 py-2 shadow-2xl backdrop-blur"
       >
@@ -111,8 +151,8 @@ export default function MessageActions({ state, onClose, onAction }) {
             <button
               key={item.key}
               type="button"
-              onClick={() => onAction(item.key, message)}
-              className="flex flex-col items-center gap-1.5 rounded-lg py-2.5 text-white/95 active:bg-white/10"
+              onClick={() => choose(item.key)}
+              className="flex flex-col items-center gap-1.5 rounded-lg py-2.5 text-white/95 transition-colors active:bg-white/10"
             >
               <svg
                 viewBox="0 0 24 24"
