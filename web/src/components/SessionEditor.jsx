@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import Avatar from './Avatar';
+import { apiFetch } from '../lib/secure';
 
 const EMPTY_FORM = {
   id: null,
@@ -65,7 +66,7 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
     };
     if (form.access_token) payload.access_token = form.access_token;
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         form.id ? `/api/sessions/${form.id}` : '/api/sessions',
         {
           method: form.id ? 'PUT' : 'POST',
@@ -94,7 +95,7 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
     body.append('file', file, file.name || 'image');
     setBusy(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/sessions/${form.id}/avatar?slot=${slot}`,
         {
           method: 'POST',
@@ -124,7 +125,7 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
     if (!form.id) return;
     setBusy(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/sessions/${form.id}/avatar/reset?slot=${slot}`,
         { method: 'POST' }
       );
@@ -149,7 +150,7 @@ export default function SessionEditor({ open, session, onClose, onSaved, onToast
     }
     setBusy(true);
     try {
-      const response = await fetch(`/api/sessions/${form.id}`, { method: 'DELETE' });
+      const response = await apiFetch(`/api/sessions/${form.id}`, { method: 'DELETE' });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.ok) {
         onToast(data.error || '删除失败');

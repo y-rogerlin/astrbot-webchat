@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import Avatar from './Avatar';
 import PageHeader from './PageHeader';
+import { apiFetch } from '../lib/secure';
 
 function Section({ title, hint, children }) {
   return (
@@ -65,7 +66,7 @@ export default function SettingsPage({
     form.append('file', file, file.name || 'image');
     setBusy(true);
     try {
-      const response = await fetch(`/api/theme/upload?slot=${encodeURIComponent(slot)}`, {
+      const response = await apiFetch(`/api/theme/upload?slot=${encodeURIComponent(slot)}`, {
         method: 'POST',
         body: form,
       });
@@ -84,7 +85,7 @@ export default function SettingsPage({
   const resetSlot = async (slot) => {
     setBusy(true);
     try {
-      const response = await fetch('/api/theme/reset', {
+      const response = await apiFetch('/api/theme/reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ slot }),
@@ -121,7 +122,7 @@ export default function SettingsPage({
     }
     setChanging(true);
     try {
-      const response = await fetch('/api/password', {
+      const response = await apiFetch('/api/password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ current, next }),

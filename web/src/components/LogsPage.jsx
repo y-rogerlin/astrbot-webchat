@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import PageHeader from './PageHeader';
+import { apiFetch } from '../lib/secure';
 
 const LEVELS = [
   { key: '', label: '全部' },
@@ -26,7 +27,7 @@ export default function LogsPage({ onOpenMenu }) {
   const load = useCallback(async () => {
     try {
       const query = levelRef.current ? `&level=${levelRef.current}` : '';
-      const response = await fetch(`/api/logs?limit=300${query}`, {
+      const response = await apiFetch(`/api/logs?limit=300${query}`, {
         cache: 'no-store',
       });
       const data = await response.json().catch(() => ({}));

@@ -10,6 +10,7 @@ import Shell from './components/Shell';
 import WelcomePage from './components/WelcomePage';
 import LogsPage from './components/LogsPage';
 import SettingsPage from './components/SettingsPage';
+import { apiFetch, decodeFrame, encodeFrame, resetChannel, socketUrl } from './lib/secure';
 import Toast from './components/Toast';
 import Lightbox from './components/Lightbox';
 import MessageActions from './components/MessageActions';
@@ -109,7 +110,7 @@ export default function App() {
   const markRead = useCallback(async (id) => {
     if (!id) return;
     try {
-      const response = await fetch(`/api/sessions/${id}/read`, { method: 'POST' });
+      const response = await apiFetch(`/api/sessions/${id}/read`, { method: 'POST' });
       const data = await response.json().catch(() => ({}));
       if (data.ok && Array.isArray(data.sessions)) setSessions(data.sessions);
     } catch (error) {
@@ -125,13 +126,13 @@ export default function App() {
       activeRef.current = active;
       setActiveId(active);
       if (chatViewRef.current === 'conversation') {
-        fetch(`/api/messages?session=${active}`, { cache: 'no-store' })
+        apiFetch(`/api/messages?session=${active}`, { cache: 'no-store' })
           .then((response) => response.json())
           .then((payload) => {
             setMessages(Array.isArray(payload?.messages) ? payload.messages : []);
           })
           .catch(() => {});
-        fetch('/api/me', { cache: 'no-store' })
+        apiFetch('/api/me', { cache: 'no-store' })
           .then((response) => response.json())
           .then((payload) => {
             if (payload?.authenticated) {
@@ -155,7 +156,7 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/me', { cache: 'no-store' })
+    apiFetch('/api/me', { cache: 'no-store' })
       .then((response) => response.json())
       .then((data) => {
         if (cancelled) return;
@@ -193,7 +194,7 @@ export default function App() {
   const openSession = useCallback(
     async (id) => {
       try {
-        const response = await fetch(`/api/sessions/${id}/activate`, {
+        const response = await apiFetch(`/api/sessions/${id}/activate`, {
           method: 'POST',
         });
         const data = await response.json().catch(() => ({}));
@@ -399,25 +400,37 @@ export default function App() {
       }
     };
 
-    const open = () => {
-      const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      socket = new WebSocket(scheme + '://' + window.location.host + '/ws');
+    const open = async () => {
+      let url;
+      try {
+        url = await socketUrl();
+      } catch (error) {
+        if (!stopped) {
+          reconnectTimer.current = setTimeout(open, delayRef.current);
+          delayRef.current = Math.min(delayRef.current * 2, 15000);
+        }
+        return;
+      }
+      if (stopped) return;
+      socket = new WebSocket(url);
       wsRef.current = socket;
+      let opened = false;
 
       socket.addEventListener('open', () => {
+        opened = true;
         delayRef.current = 1000;
       });
 
       socket.addEventListener('message', (event) => {
-        try {
-          handleServerMessage(JSON.parse(event.data));
-        } catch (error) {
-          /* ignore malformed payload */
-        }
+        const payload = decodeFrame(event.data);
+        if (payload) handleServerMessage(payload);
       });
 
       socket.addEventListener('close', () => {
         if (stopped) return;
+        // The channel may be unknown to the server after a restart; drop it so
+        // the next attempt performs a fresh handshake instead of looping.
+        if (!opened) resetChannel();
         setUpstream(false);
         if (wsRef.current === socket) wsRef.current = null;
         reconnectTimer.current = setTimeout(open, delayRef.current);
@@ -443,7 +456,7 @@ export default function App() {
   }, [authState, applySessions, applyTheme, markRead, showToast]);
 
   const enterApp = useCallback(async () => {
-    const meResponse = await fetch('/api/me', { cache: 'no-store' });
+    const meResponse = await apiFetch('/api/me', { cache: 'no-store' });
     const meData = await meResponse.json();
     if (!meData.authenticated) throw new Error('登录状态异常');
     setMe(meData.me || { id: '', name: '' });
@@ -459,7 +472,7 @@ export default function App() {
 
   const login = useCallback(
     async (name, password) => {
-      const response = await fetch('/api/login', {
+      const response = await apiFetch('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: name, password }),
@@ -481,7 +494,7 @@ export default function App() {
 
   const completePasswordChange = useCallback(
     async (next) => {
-      const response = await fetch('/api/password', {
+      const response = await apiFetch('/api/password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ current: pendingPassword, next }),
@@ -498,7 +511,7 @@ export default function App() {
 
   const logout = async () => {
     try {
-      await fetch('/api/logout', { method: 'POST' });
+      await apiFetch('/api/logout', { method: 'POST' });
     } catch (error) {
       /* ignore */
     }
@@ -527,7 +540,7 @@ export default function App() {
       return false;
     }
     socket.send(
-      JSON.stringify({
+      encodeFrame({
         type: 'send',
         session_id: activeRef.current,
         text: text || '',
@@ -544,7 +557,7 @@ export default function App() {
       showToast('连接断开，无法重发');
       return;
     }
-    socket.send(JSON.stringify({ type: 'retry', id }));
+    socket.send(encodeFrame({ type: 'retry', id }));
     showToast('正在重发…');
   };
 
@@ -552,7 +565,7 @@ export default function App() {
     const form = new FormData();
     form.append('file', file, file.name || 'image');
     try {
-      const response = await fetch('/api/upload', { method: 'POST', body: form });
+      const response = await apiFetch('/api/upload', { method: 'POST', body: form });
       const data = await response.json().catch(() => ({}));
       if (response.ok && data.ok) {
         return { name: data.name, url: data.url };
@@ -594,7 +607,7 @@ export default function App() {
   const recallMessage = useCallback(
     async (message) => {
       try {
-        const response = await fetch(`/api/messages/${message.id}/recall`, {
+        const response = await apiFetch(`/api/messages/${message.id}/recall`, {
           method: 'POST',
         });
         const data = await response.json().catch(() => ({}));
@@ -619,7 +632,7 @@ export default function App() {
         return;
       }
       try {
-        const response = await fetch(`/api/messages/${message.id}`, {
+        const response = await apiFetch(`/api/messages/${message.id}`, {
           method: 'DELETE',
         });
         const data = await response.json().catch(() => ({}));
@@ -663,7 +676,7 @@ export default function App() {
       return;
     }
     try {
-      const response = await fetch('/api/messages/delete', {
+      const response = await apiFetch('/api/messages/delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: selectedIds }),

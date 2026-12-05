@@ -28,6 +28,7 @@ from aiohttp import WSMsgType, web
 from . import config
 from .auth import Auth
 from .onebot import OneBotClient
+from .secure import SecureChannel
 from .segments import (
     flatten_text,
     is_safe_image_name,
@@ -41,7 +42,8 @@ STATIC_DIR = Path(
 )
 log = logging.getLogger("webchat")
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
+E2E_ENABLED = os.environ.get("WEBCHAT_E2E", "1") != "0"
 LOG_BUFFER: collections.deque[dict[str, Any]] = collections.deque(maxlen=300)
 
 
@@ -119,31 +121,38 @@ CONNECTION_KEYS = ("ws_url", "self_id", "access_token")
 
 
 class Hub:
-    """Connected browser WebSockets."""
+    """Connected browser WebSockets, each bound to its encryption channel."""
 
-    def __init__(self) -> None:
-        self.clients: set[web.WebSocketResponse] = set()
+    def __init__(self, secure: SecureChannel) -> None:
+        self.secure = secure
+        self.clients: dict[web.WebSocketResponse, str] = {}
 
-    async def add(self, ws: web.WebSocketResponse) -> None:
-        self.clients.add(ws)
+    async def add(self, ws: web.WebSocketResponse, sid: str) -> None:
+        self.clients[ws] = sid
 
     async def remove(self, ws: web.WebSocketResponse) -> None:
-        self.clients.discard(ws)
+        self.clients.pop(ws, None)
+
+    async def send(self, ws: web.WebSocketResponse, payload: dict[str, Any]) -> None:
+        sid = self.clients.get(ws)
+        if sid is None:
+            return
+        await ws.send_json(self.secure.seal_json(sid, payload))
 
     async def broadcast(self, payload: dict[str, Any]) -> None:
         if not self.clients:
             return
         dead: list[web.WebSocketResponse] = []
-        for ws in list(self.clients):
+        for ws, sid in list(self.clients.items()):
             if ws.closed:
                 dead.append(ws)
                 continue
             try:
-                await ws.send_json(payload)
+                await ws.send_json(self.secure.seal_json(sid, payload))
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            self.clients.discard(ws)
+            self.clients.pop(ws, None)
 
 
 class AppContext:
@@ -153,7 +162,8 @@ class AppContext:
         config.THEME_DIR.mkdir(parents=True, exist_ok=True)
         AVATAR_DIR.mkdir(parents=True, exist_ok=True)
         self.store = Store(config.DATA_DIR / "webchat.db")
-        self.hub = Hub()
+        self.secure = SecureChannel()
+        self.hub = Hub(self.secure)
         self.auth = Auth(config.WEBCHAT_PASSWORD or "unused", config.DATA_DIR)
         self.password_hash = ""
         self.username = "webchat"
@@ -458,7 +468,9 @@ class AppContext:
     ) -> None:
         session = await self.resolve_session(data.get("session_id"))
         if session is None:
-            await ws.send_json({"type": "error", "message": "会话不存在，请先新建会话"})
+            await self.hub.send(
+                ws, {"type": "error", "message": "会话不存在，请先新建会话"}
+            )
             return
         session_id = int(session["id"])
 
@@ -466,11 +478,12 @@ class AppContext:
         text = str(raw_text) if isinstance(raw_text, str) else ""
         text = text.strip()
         if len(text) > config.MAX_TEXT_LENGTH:
-            await ws.send_json(
+            await self.hub.send(
+                ws,
                 {
                     "type": "error",
                     "message": f"消息太长，最多 {config.MAX_TEXT_LENGTH} 个字符",
-                }
+                },
             )
             return
 
@@ -490,7 +503,7 @@ class AppContext:
                 quote_id = ""
 
         if not text and not image_names:
-            await ws.send_json({"type": "error", "message": "不能发送空消息"})
+            await self.hub.send(ws, {"type": "error", "message": "不能发送空消息"})
             return
 
         ui_segments: list[dict[str, Any]] = []
@@ -583,8 +596,8 @@ class AppContext:
                 }
             )
             await self.set_typing(session_id, False)
-            await ws.send_json(
-                {"type": "error", "message": "该会话未连接 AstrBot，消息发送失败"}
+            await self.hub.send(
+                ws, {"type": "error", "message": "该会话未连接 AstrBot，消息发送失败"}
             )
             return
 
@@ -601,11 +614,12 @@ class AppContext:
                 }
             )
             await self.set_typing(session_id, False)
-            await ws.send_json(
+            await self.hub.send(
+                ws,
                 {
                     "type": "error",
                     "message": "AstrBot 未连接，消息发送失败；恢复后可点击红色感叹号重发",
-                }
+                },
             )
             return
 
@@ -639,7 +653,9 @@ class AppContext:
             return
         client = self.conns.get(session_id)
         if client is None:
-            await ws.send_json({"type": "error", "message": "该会话未连接 AstrBot，重发失败"})
+            await self.hub.send(
+                ws, {"type": "error", "message": "该会话未连接 AstrBot，重发失败"}
+            )
             return
 
         await self.store.update_status(local_id, "sending")
@@ -663,8 +679,8 @@ class AppContext:
                     "status": "failed",
                 }
             )
-            await ws.send_json(
-                {"type": "error", "message": "AstrBot 仍未连接，重发失败"}
+            await self.hub.send(
+                ws, {"type": "error", "message": "AstrBot 仍未连接，重发失败"}
             )
             return
         await self.store.update_status(local_id, "sent")
@@ -1005,6 +1021,63 @@ def parse_session_payload(
         },
         None,
     )
+
+
+@web.middleware
+async def encrypted_channel(
+    request: web.Request, handler: Any
+) -> web.StreamResponse:
+    """Decrypt JSON request bodies and seal JSON responses (see secure.py)."""
+    if not E2E_ENABLED:
+        return await handler(request)
+    path = request.path
+    if not path.startswith("/api/") or path in ("/api/handshake", "/api/crypto"):
+        return await handler(request)
+
+    ctx = _ctx(request)
+    multipart = request.content_type.startswith("multipart/")
+    if request.method == "GET" or multipart:
+        sid = request.headers.get("X-SC-Sid", "")
+        if ctx.secure.get(sid) is None:
+            return web.json_response(
+                {"ok": False, "error": "加密通道未建立", "code": "channel"},
+                status=428,
+            )
+        response = await handler(request)
+    else:
+        raw = await request.read()
+        try:
+            envelope = json.loads(raw.decode("utf-8") or "{}")
+            sid = str(envelope["sid"])
+            counter = int(envelope["n"])
+            blob = str(envelope["ct"])
+            payload = ctx.secure.open_json(sid, counter, blob)
+        except Exception:
+            return web.json_response(
+                {"ok": False, "error": "加密通道校验失败", "code": "channel"},
+                status=428,
+            )
+        # Let handlers keep using request.json() on the decrypted body.
+        request._read_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        try:
+            response = await handler(request)
+        finally:
+            request._read_bytes = b""
+
+    if not isinstance(response, web.Response) or response.content_type != "application/json":
+        return response
+    channel = ctx.secure.get(sid)
+    body = response.body
+    if channel is None or body is None:
+        return response
+    sealed = json.dumps(
+        {"sid": sid, "ct": channel.seal(body)}, separators=(",", ":")
+    ).encode("utf-8")
+    response._body = sealed
+    response._length_check = False
+    response.headers["Content-Length"] = str(len(sealed))
+    response.content_type = "application/json"
+    return response
 
 
 @web.middleware
@@ -1799,23 +1872,53 @@ async def astrbot_media(request: web.Request) -> web.StreamResponse:
     )
 
 
+async def crypto_info(request: web.Request) -> web.StreamResponse:
+    """Plaintext probe so the client knows whether it must encrypt."""
+    return web.json_response(
+        {"ok": True, "required": E2E_ENABLED, "version": APP_VERSION}
+    )
+
+
+async def handshake(request: web.Request) -> web.StreamResponse:
+    """Ephemeral X25519 handshake; returns the channel id and server pubkey."""
+    try:
+        data = await request.json()
+        client_pub = str(data.get("client_pub") or "")
+        if not client_pub:
+            raise ValueError("missing client key")
+        result = _ctx(request).secure.handshake(client_pub)
+    except Exception:
+        return web.json_response({"ok": False, "error": "握手失败"}, status=400)
+    return web.json_response(result)
+
+
 async def websocket(request: web.Request) -> web.StreamResponse:
     ctx = _ctx(request)
     if not ctx.auth.is_authenticated(request):
         return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    sid = request.query.get("sid", "")
+    if ctx.secure.get(sid) is None:
+        log.warning("websocket rejected: unknown channel sid=%r", sid[:8])
+        return web.json_response(
+            {"ok": False, "error": "加密通道未建立", "code": "channel"}, status=428
+        )
 
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=4 * 1024 * 1024)
     await ws.prepare(request)
-    await ctx.hub.add(ws)
+    await ctx.hub.add(ws, sid)
+    log.info("websocket open sid=%s", sid[:8])
     try:
-        await ws.send_json(await ctx.init_payload())
+        await ctx.hub.send(ws, await ctx.init_payload())
         async for message in ws:
             if message.type == WSMsgType.TEXT:
                 try:
-                    data = json.loads(message.data)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(data, dict):
+                    envelope = json.loads(message.data)
+                    if not isinstance(envelope, dict) or envelope.get("sid") != sid:
+                        continue
+                    data = ctx.secure.open_json(
+                        sid, int(envelope.get("n")), str(envelope.get("ct"))
+                    )
+                except Exception:
                     continue
                 kind = data.get("type")
                 if kind == "send":
@@ -1827,13 +1930,14 @@ async def websocket(request: web.Request) -> web.StreamResponse:
                     if session is not None:
                         await ctx.set_active(int(session["id"]))
                         await ctx.broadcast_sessions()
-                        await ws.send_json(await ctx.init_payload())
+                        await ctx.hub.send(ws, await ctx.init_payload())
                 elif kind == "ping":
-                    await ws.send_json({"type": "pong"})
+                    await ctx.hub.send(ws, {"type": "pong"})
             elif message.type == WSMsgType.ERROR:
                 break
     finally:
         await ctx.hub.remove(ws)
+        log.info("websocket closed sid=%s", sid[:8])
     return ws
 
 
@@ -1853,9 +1957,11 @@ def create_app() -> web.Application:
     ctx = AppContext()
     app = web.Application(
         client_max_size=config.MAX_UPLOAD_MB * 1024 * 1024 + 2 * 1024 * 1024,
-        middlewares=[security_headers],
+        middlewares=[security_headers, encrypted_channel],
     )
     app["ctx"] = ctx
+    app.router.add_get("/api/crypto", crypto_info)
+    app.router.add_post("/api/handshake", handshake)
     app.router.add_get("/", spa)
     app.router.add_get("/chat", spa)
     app.router.add_get("/logs", spa)
