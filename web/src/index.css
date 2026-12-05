@@ -37,6 +37,17 @@ html.kb-open {
   max-height: calc(var(--app-height, 100dvh) * 0.88);
 }
 
+.app-frame {
+  -webkit-touch-callout: none;
+}
+
+/* 只有「选择文字」面板里的文本允许拖选 */
+.msg-selectable {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
 html,
 body,
 #root {

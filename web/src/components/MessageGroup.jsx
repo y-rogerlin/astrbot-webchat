@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import Avatar from './Avatar';
 import MessageBlock from './MessageBlock';
 
@@ -10,17 +11,119 @@ export default function MessageGroup({
   onQuote,
   onLightbox,
   onRetry,
+  onMenu,
+  selectMode = false,
+  selected = false,
+  onToggleSelect,
 }) {
-  const failed = group.messages.find((message) => message.status === 'failed');
-  const sending = group.messages.some((message) => message.status === 'sending');
+  const message = group.messages[0];
+  const timer = useRef(null);
+  const origin = useRef({ x: 0, y: 0 });
+  const moved = useRef(false);
+
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    []
+  );
+
+  if (!message) return null;
+
+  if (message.recalled) {
+    const segment = (message.segments || []).find(
+      (item) => item && item.type === 'recall'
+    );
+    const text =
+      (segment && segment.text) ||
+      (isMe ? '你撤回了一条消息' : '对方撤回了一条消息');
+    return (
+      <div className="py-2 text-center text-[11px] text-[#999] dark:text-[#888]">
+        {text}
+      </div>
+    );
+  }
+
+  const failed = message.status === 'failed';
+  const sending = message.status === 'sending';
 
   const bubbleClass = isMe
     ? 'bg-[#12B7F5] text-white dark:bg-[#1296DB]'
     : 'bg-white text-[#1F2329] dark:bg-[#2C2C30] dark:text-[#E5E5E5]';
 
+  const cancelPress = () => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+  };
+
+  const startPress = (event) => {
+    if (selectMode) return;
+    const touch = event.touches ? event.touches[0] : event;
+    if (!touch) return;
+    origin.current = { x: touch.clientX, y: touch.clientY };
+    moved.current = false;
+    cancelPress();
+    timer.current = setTimeout(() => {
+      if (!moved.current) onMenu?.(message);
+    }, 500);
+  };
+
+  const movePress = (event) => {
+    if (!timer.current) return;
+    const touch = event.touches ? event.touches[0] : event;
+    if (!touch) return;
+    if (
+      Math.abs(touch.clientX - origin.current.x) > 10 ||
+      Math.abs(touch.clientY - origin.current.y) > 10
+    ) {
+      moved.current = true;
+      cancelPress();
+    }
+  };
+
   return (
-    <div className="mt-2">
-      <div className={['flex items-start gap-2', isMe ? 'flex-row-reverse' : ''].join(' ')}>
+    <div className="relative mt-2">
+      {selectMode ? (
+        <button
+          type="button"
+          aria-label={selected ? '取消选择' : '选择这条消息'}
+          onClick={() => onToggleSelect?.(message.id)}
+          className="absolute left-1 top-1/2 z-10 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full border border-[#C9C9CE] bg-white text-[13px] text-white dark:border-[#5A5A60] dark:bg-[#1F1F23]"
+        >
+          <span
+            className={[
+              'grid h-full w-full place-items-center rounded-full',
+              selected ? 'bg-[#12B7F5]' : 'bg-transparent',
+            ].join(' ')}
+          >
+            {selected ? '✓' : ''}
+          </span>
+        </button>
+      ) : null}
+
+      <div
+        className={[
+          'flex items-start gap-2',
+          selectMode ? 'pl-9' : '',
+          isMe ? 'flex-row-reverse' : '',
+        ].join(' ')}
+        onTouchStart={startPress}
+        onTouchMove={movePress}
+        onTouchEnd={cancelPress}
+        onTouchCancel={cancelPress}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          if (!selectMode) onMenu?.(message);
+        }}
+        onClick={() => {
+          if (selectMode) onToggleSelect?.(message.id);
+        }}
+        onDoubleClick={() => {
+          if (!selectMode) onQuote?.(message);
+        }}
+      >
         <Avatar
           url={isMe ? theme.user_avatar : theme.bot_avatar}
           fallback={isMe ? '我' : '机'}
@@ -42,23 +145,11 @@ export default function MessageGroup({
               }
             />
             <div className="space-y-1.5">
-              {group.messages.map((message) => (
-                <div
-                  key={message.id}
-                  onDoubleClick={() => onQuote(message)}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    onQuote(message);
-                  }}
-                  title="双击或长按引用"
-                >
-                  <MessageBlock
-                    message={message}
-                    isMe={isMe}
-                    onLightbox={onLightbox}
-                  />
-                </div>
-              ))}
+              <MessageBlock
+                message={message}
+                isMe={isMe}
+                onLightbox={onLightbox}
+              />
             </div>
           </div>
 
@@ -67,7 +158,7 @@ export default function MessageGroup({
               {failed ? (
                 <button
                   type="button"
-                  onClick={() => onRetry(failed.id)}
+                  onClick={() => onRetry(message.id)}
                   title="发送失败，点击重发"
                   className="grid h-5 w-5 place-items-center rounded-full bg-[#E5484D] text-[11px] font-semibold text-white"
                 >

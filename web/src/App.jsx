@@ -12,8 +12,11 @@ import LogsPage from './components/LogsPage';
 import SettingsPage from './components/SettingsPage';
 import Toast from './components/Toast';
 import Lightbox from './components/Lightbox';
+import MessageActions from './components/MessageActions';
+import TextSelectSheet from './components/TextSelectSheet';
 import useViewportHeight from './lib/useViewportHeight';
 import { previewText } from './lib/format';
+import { copyText, messageText } from './lib/clipboard';
 
 const EMPTY_THEME = {
   background: null,
@@ -52,6 +55,10 @@ export default function App() {
   const [quote, setQuote] = useState(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorSession, setEditorSession] = useState(null);
+  const [menuMessage, setMenuMessage] = useState(null);
+  const [textMessage, setTextMessage] = useState(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
   const [toast, setToast] = useState('');
   const [lightbox, setLightbox] = useState('');
 
@@ -205,6 +212,8 @@ export default function App() {
         setMessages(Array.isArray(data.messages) ? data.messages : []);
         setTyping(false);
         setQuote(null);
+        setSelectMode(false);
+        setSelectedIds([]);
         setSessions((prev) =>
           prev.map((item) => (item.id === id ? { ...item, unread: 0 } : item))
         );
@@ -220,6 +229,8 @@ export default function App() {
   );
 
   const goBack = useCallback(() => {
+    setSelectMode(false);
+    setSelectedIds([]);
     if (window.history.state && window.history.state.chat === 'conversation') {
       window.history.back();
     } else {
@@ -261,6 +272,31 @@ export default function App() {
 
       if (payload.type === 'theme') {
         applyTheme(payload.theme);
+        return;
+      }
+
+      if (payload.type === 'message_updated' && payload.message) {
+        if (
+          payload.session_id === undefined ||
+          Number(payload.session_id) === activeRef.current
+        ) {
+          const updated = payload.message;
+          setMessages((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item))
+          );
+        }
+        return;
+      }
+
+      if (payload.type === 'message_deleted') {
+        const ids = Array.isArray(payload.ids) ? payload.ids : [];
+        if (
+          payload.session_id === undefined ||
+          Number(payload.session_id) === activeRef.current
+        ) {
+          setMessages((prev) => prev.filter((item) => !ids.includes(item.id)));
+        }
+        setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
         return;
       }
 
@@ -529,6 +565,145 @@ export default function App() {
     }
   };
 
+  const exitSelect = useCallback(() => {
+    setSelectMode(false);
+    setSelectedIds([]);
+  }, []);
+
+  const toggleSelect = useCallback((id) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((value) => value !== id) : [...prev, id]
+    );
+  }, []);
+
+  const copyMessage = useCallback(
+    async (message) => {
+      const text = messageText(message.segments);
+      if (!text) {
+        showToast('这条消息没有可复制的文字');
+        return;
+      }
+      const ok = await copyText(text);
+      showToast(ok ? '已复制' : '复制失败');
+    },
+    [showToast]
+  );
+
+  const recallMessage = useCallback(
+    async (message) => {
+      try {
+        const response = await fetch(`/api/messages/${message.id}/recall`, {
+          method: 'POST',
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.ok) {
+          showToast(data.error || '撤回失败');
+          return;
+        }
+        setMessages((prev) =>
+          prev.map((item) => (item.id === message.id ? data.message : item))
+        );
+        showToast('已撤回');
+      } catch (error) {
+        showToast('撤回失败，请重试');
+      }
+    },
+    [showToast]
+  );
+
+  const deleteMessage = useCallback(
+    async (message) => {
+      if (!window.confirm('删除后只影响本地记录，AstrBot 里仍会保留。确定删除？')) {
+        return;
+      }
+      try {
+        const response = await fetch(`/api/messages/${message.id}`, {
+          method: 'DELETE',
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.ok) {
+          showToast(data.error || '删除失败');
+          return;
+        }
+        setMessages((prev) => prev.filter((item) => item.id !== message.id));
+        showToast('已删除');
+      } catch (error) {
+        showToast('删除失败，请重试');
+      }
+    },
+    [showToast]
+  );
+
+  const copySelected = useCallback(async () => {
+    if (!selectedIds.length) {
+      showToast('还没有选中消息');
+      return;
+    }
+    const texts = messages
+      .filter((item) => selectedIds.includes(item.id))
+      .map((item) => messageText(item.segments))
+      .filter(Boolean);
+    if (!texts.length) {
+      showToast('选中的消息没有文字');
+      return;
+    }
+    const ok = await copyText(texts.join('\n'));
+    showToast(ok ? `已复制 ${texts.length} 条` : '复制失败');
+  }, [messages, selectedIds, showToast]);
+
+  const deleteSelected = useCallback(async () => {
+    if (!selectedIds.length) return;
+    if (
+      !window.confirm(
+        `确定删除选中的 ${selectedIds.length} 条消息？只影响本地记录，AstrBot 里仍会保留。`
+      )
+    ) {
+      return;
+    }
+    try {
+      const response = await fetch('/api/messages/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: selectedIds }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        showToast(data.error || '删除失败');
+        return;
+      }
+      const removed = new Set(selectedIds);
+      setMessages((prev) => prev.filter((item) => !removed.has(item.id)));
+      showToast(`已删除 ${selectedIds.length} 条`);
+      exitSelect();
+    } catch (error) {
+      showToast('删除失败，请重试');
+    }
+  }, [exitSelect, selectedIds, showToast]);
+
+  const handleMenuAction = useCallback(
+    (action, message) => {
+      setMenuMessage(null);
+      if (action === 'copy') copyMessage(message);
+      else if (action === 'select-text') setTextMessage(message);
+      else if (action === 'quote') setQuote(message);
+      else if (action === 'recall') recallMessage(message);
+      else if (action === 'delete') deleteMessage(message);
+      else if (action === 'multi') {
+        setSelectMode(true);
+        setSelectedIds([message.id]);
+      }
+    },
+    [copyMessage, deleteMessage, recallMessage]
+  );
+
+  const openMessageMenu = useCallback(
+    (message) => {
+      if (selectMode) return;
+      setMenuMessage({ message });
+    },
+    [selectMode]
+  );
+
   const frameClass =
     'app-frame fixed inset-x-0 mx-auto flex w-full max-w-[480px] flex-col overflow-hidden bg-[#F2F3F5] dark:bg-[#1B1B1F] sm:border-x sm:border-[#E5E5E5] sm:dark:border-[#2C2C30] md:max-w-[1100px] md:flex-row md:shadow-[0_0_60px_rgba(0,0,0,0.08)] lg:max-w-[1440px]';
 
@@ -600,16 +775,31 @@ export default function App() {
       >
         {conversation ? (
           <>
-            <ChatHeader
-              bot={bot}
-              state={connState}
-              upstream={upstream}
-              onBack={goBack}
-              onOpenSettings={() => {
-                setEditorSession(activeSession);
-                setEditorOpen(true);
-              }}
-            />
+            {selectMode ? (
+              <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-[#E5E5E5] bg-white px-3 dark:border-[#2C2C30] dark:bg-[#1F1F23] lg:h-[56px]">
+                <button
+                  type="button"
+                  onClick={exitSelect}
+                  className="text-[13px] text-[#12B7F5]"
+                >
+                  取消
+                </button>
+                <span className="text-[15px] font-medium text-[#1F2329] dark:text-[#F2F3F5]">
+                  已选 {selectedIds.length} 条
+                </span>
+              </header>
+            ) : (
+              <ChatHeader
+                bot={bot}
+                state={connState}
+                upstream={upstream}
+                onBack={goBack}
+                onOpenSettings={() => {
+                  setEditorSession(activeSession);
+                  setEditorOpen(true);
+                }}
+              />
+            )}
             <MessageList
               messages={messages}
               theme={chatTheme}
@@ -618,14 +808,38 @@ export default function App() {
               onQuote={setQuote}
               onLightbox={setLightbox}
               onRetry={retry}
+              onMenu={openMessageMenu}
+              selectMode={selectMode}
+              selectedIds={new Set(selectedIds)}
+              onToggleSelect={toggleSelect}
             />
-            <Composer
-              onSend={send}
-              onUploadImage={uploadImage}
-              onToast={showToast}
-              quote={quote}
-              onClearQuote={() => setQuote(null)}
-            />
+            {selectMode ? (
+              <footer className="flex shrink-0 items-center gap-2 border-t border-[#E5E5E5] bg-white px-3 pb-[calc(8px_+_var(--safe-bottom))] pt-2 dark:border-[#2C2C30] dark:bg-[#1F1F23]">
+                <button
+                  type="button"
+                  onClick={copySelected}
+                  className="h-10 flex-1 rounded-lg bg-[#F0F1F5] text-[14px] text-[#333] dark:bg-[#2C2C30] dark:text-[#DDD]"
+                >
+                  复制
+                </button>
+                <button
+                  type="button"
+                  onClick={deleteSelected}
+                  disabled={!selectedIds.length}
+                  className="h-10 flex-1 rounded-lg bg-[#FFF0F0] text-[14px] text-[#E5484D] disabled:opacity-40 dark:bg-[#3A2527]"
+                >
+                  删除
+                </button>
+              </footer>
+            ) : (
+              <Composer
+                onSend={send}
+                onUploadImage={uploadImage}
+                onToast={showToast}
+                quote={quote}
+                onClearQuote={() => setQuote(null)}
+              />
+            )}
           </>
         ) : (
           <div className="flex flex-1 items-center justify-center bg-[#F2F3F5] text-[13px] text-[#999] dark:bg-[#1B1B1F] dark:text-[#777]">
@@ -685,6 +899,17 @@ export default function App() {
         }
         onClose={() => setEditorOpen(false)}
         onSaved={applySessions}
+        onToast={showToast}
+      />
+
+      <MessageActions
+        state={menuMessage}
+        onClose={() => setMenuMessage(null)}
+        onAction={handleMenuAction}
+      />
+      <TextSelectSheet
+        message={textMessage}
+        onClose={() => setTextMessage(null)}
         onToast={showToast}
       />
 

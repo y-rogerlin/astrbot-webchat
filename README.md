@@ -22,6 +22,7 @@ AstrBot WebChat 是一个自托管的 AstrBot 网页聊天前端，附带可选�
 * 浅色/深色模式
 * 文字、图片、表情、引用、@、合并转发
 * 每条消息独立气泡，不合并
+* 长按消息：复制、选择文字、引用、撤回（1 分钟内）、删除、多选
 * SQLite 聊天记录
 * 网页访问密码
 * 自定义聊天背景、机器人头像、我的头像
@@ -234,6 +235,7 @@ It connects directly to AstrBot as a OneBot v11 reverse WebSocket client, enabli
 * Light and dark mode
 * Text, images, emoji, reply, @ and merged-forward messages
 * One bubble per message, no grouping
+* Long-press a message: copy, select text, quote, recall (within 1 minute), delete, multi-select
 * SQLite chat history
 * Password-protected web access
 * Custom chat background, bot avatar and user avatar

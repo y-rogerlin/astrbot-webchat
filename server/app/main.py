@@ -934,6 +934,8 @@ def _preview_text(segments: list[dict[str, Any]]) -> str:
             parts.append(str(segment.get("emoji") or "[表情]"))
         elif kind == "forward":
             parts.append("[聊天记录]")
+        elif kind == "recall":
+            parts.append(str(segment.get("text") or "撤回了一条消息"))
         elif kind == "reply":
             continue
         else:
@@ -1433,6 +1435,109 @@ async def session_avatar_file(request: web.Request) -> web.StreamResponse:
     )
 
 
+RECALL_WINDOW = 60.0
+
+
+async def message_recall(request: web.Request) -> web.StreamResponse:
+    """Local recall: hide the content and leave a tombstone (AstrBot keeps its copy)."""
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        local_id = int(request.match_info.get("id", ""))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "无效的消息"}, status=400)
+
+    message = await ctx.store.get_by_id(local_id)
+    if message is None:
+        return web.json_response({"ok": False, "error": "消息不存在"}, status=404)
+    if message["direction"] != "user":
+        return web.json_response(
+            {"ok": False, "error": "只能撤回自己发送的消息"}, status=403
+        )
+    age = time.time() - float(message["time"])
+    if age > RECALL_WINDOW:
+        return web.json_response(
+            {"ok": False, "error": "超过 1 分钟，无法撤回"}, status=400
+        )
+
+    segments = [{"type": "recall", "direction": "user", "text": "你撤回了一条消息"}]
+    await ctx.store.recall_message(local_id, segments)
+    updated = await ctx.store.get_by_id(local_id)
+    log.info("message recalled: %s (age %.1fs)", local_id, age)
+    await ctx.hub.broadcast(
+        {
+            "type": "message_updated",
+            "session_id": message["session_id"],
+            "message": updated,
+        }
+    )
+    return web.json_response({"ok": True, "message": updated})
+
+
+async def message_delete(request: web.Request) -> web.StreamResponse:
+    """Delete one message from the local history only."""
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        local_id = int(request.match_info.get("id", ""))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "无效的消息"}, status=400)
+    message = await ctx.store.get_by_id(local_id)
+    if message is None:
+        return web.json_response({"ok": False, "error": "消息不存在"}, status=404)
+    await ctx.store.delete_message(local_id)
+    log.info("message deleted: %s", local_id)
+    await ctx.hub.broadcast(
+        {
+            "type": "message_deleted",
+            "session_id": message["session_id"],
+            "ids": [local_id],
+        }
+    )
+    return web.json_response({"ok": True})
+
+
+async def messages_delete(request: web.Request) -> web.StreamResponse:
+    """Batch delete messages from the local history only."""
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "请求格式错误"}, status=400)
+    raw = data.get("ids") if isinstance(data, dict) else None
+    if not isinstance(raw, list) or not raw:
+        return web.json_response({"ok": False, "error": "没有选中消息"}, status=400)
+    ids: list[int] = []
+    for value in raw[:200]:
+        try:
+            ids.append(int(value))
+        except (TypeError, ValueError):
+            continue
+    if not ids:
+        return web.json_response({"ok": False, "error": "没有选中消息"}, status=400)
+
+    by_session: dict[int, list[int]] = {}
+    for local_id in ids:
+        message = await ctx.store.get_by_id(local_id)
+        if message is not None:
+            by_session.setdefault(int(message["session_id"]), []).append(local_id)
+    removed = await ctx.store.delete_messages(ids)
+    log.info("messages deleted: %s", removed)
+    for session_id, session_ids in by_session.items():
+        await ctx.hub.broadcast(
+            {
+                "type": "message_deleted",
+                "session_id": session_id,
+                "ids": session_ids,
+            }
+        )
+    return web.json_response({"ok": True, "deleted": removed})
+
+
 async def messages_list(request: web.Request) -> web.StreamResponse:
     ctx = _ctx(request)
     if not ctx.auth.is_authenticated(request):
@@ -1771,6 +1876,9 @@ def create_app() -> web.Application:
     app.router.add_post("/api/sessions/{id}/avatar/reset", session_avatar_reset)
     app.router.add_get("/session-avatar/{name}", session_avatar_file)
     app.router.add_get("/api/messages", messages_list)
+    app.router.add_post("/api/messages/delete", messages_delete)
+    app.router.add_post("/api/messages/{id}/recall", message_recall)
+    app.router.add_delete("/api/messages/{id}", message_delete)
     app.router.add_post("/api/upload", upload)
     app.router.add_get("/api/theme", get_theme)
     app.router.add_post("/api/theme/upload", upload_theme)

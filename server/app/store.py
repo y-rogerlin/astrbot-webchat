@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS messages (
     onebot_message_id TEXT,
     onebot_event TEXT,
     status TEXT NOT NULL DEFAULT 'sent',
+    recalled INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at);
@@ -66,6 +67,7 @@ def _row_to_message(row: sqlite3.Row) -> dict[str, Any]:
         },
         "segments": json.loads(row["segments"] or "[]"),
         "status": row["status"],
+        "recalled": bool(row["recalled"]) if "recalled" in row.keys() else False,
         "time": row["created_at"],
         "onebot_message_id": row["onebot_message_id"],
     }
@@ -116,6 +118,10 @@ class Store:
         if "session_id" not in columns:
             self._conn.execute(
                 "ALTER TABLE messages ADD COLUMN session_id INTEGER NOT NULL DEFAULT 0"
+            )
+        if "recalled" not in columns:
+            self._conn.execute(
+                "ALTER TABLE messages ADD COLUMN recalled INTEGER NOT NULL DEFAULT 0"
             )
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id)"
@@ -396,6 +402,33 @@ class Store:
                 "UPDATE messages SET status = ? WHERE id = ?", (status, int(local_id))
             )
             self._conn.commit()
+
+    async def recall_message(
+        self, local_id: int, segments: list[dict[str, Any]]
+    ) -> None:
+        async with self._lock:
+            self._conn.execute(
+                "UPDATE messages SET recalled = 1, segments = ? WHERE id = ?",
+                (json.dumps(segments, ensure_ascii=False), int(local_id)),
+            )
+            self._conn.commit()
+
+    async def delete_message(self, local_id: int) -> None:
+        async with self._lock:
+            self._conn.execute("DELETE FROM messages WHERE id = ?", (int(local_id),))
+            self._conn.commit()
+
+    async def delete_messages(self, ids: list[int]) -> int:
+        if not ids:
+            return 0
+        placeholders = ",".join("?" for _ in ids)
+        async with self._lock:
+            cursor = self._conn.execute(
+                f"DELETE FROM messages WHERE id IN ({placeholders})",
+                [int(value) for value in ids],
+            )
+            self._conn.commit()
+            return int(cursor.rowcount or 0)
 
     # ------------------------------------------------------------------ settings
 

@@ -45,6 +45,10 @@ export default function MessageList({
   onQuote,
   onLightbox,
   onRetry,
+  onMenu,
+  selectMode = false,
+  selectedIds,
+  onToggleSelect,
 }) {
   const groups = useMemo(
     () =>
@@ -156,6 +160,10 @@ export default function MessageList({
         onQuote={onQuote}
         onLightbox={onLightbox}
         onRetry={onRetry}
+        onMenu={onMenu}
+        selectMode={selectMode}
+        selected={Boolean(selectedIds && selectedIds.has(group.messages[0].id))}
+        onToggleSelect={onToggleSelect}
       />
     );
 
