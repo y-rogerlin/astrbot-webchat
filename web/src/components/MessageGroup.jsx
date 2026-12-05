@@ -12,6 +12,7 @@ export default function MessageGroup({
   onLightbox,
   onRetry,
   onMenu,
+  menuOpen = false,
   selectMode = false,
   selected = false,
   onToggleSelect,
@@ -21,6 +22,37 @@ export default function MessageGroup({
   const origin = useRef({ x: 0, y: 0 });
   const moved = useRef(false);
   const pressRect = useRef(null);
+  const bubbleRef = useRef(null);
+  const contentRef = useRef(null);
+
+  // While the action menu is open for this message, select all of its text so
+  // the native handles appear (QQ-style) and the selection can be trimmed.
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return undefined;
+    if (!menuOpen) return undefined;
+    el.classList.add('msg-select-all');
+    try {
+      el.focus({ preventScroll: true });
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const selection = window.getSelection();
+      if (selection) {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+    } catch (error) {
+      /* selection is best-effort */
+    }
+    return () => {
+      el.classList.remove('msg-select-all');
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch (error) {
+        /* ignore */
+      }
+    };
+  }, [menuOpen]);
 
   useEffect(
     () => () => {
@@ -64,11 +96,25 @@ export default function MessageGroup({
     const touch = event.touches ? event.touches[0] : event;
     if (!touch) return;
     origin.current = { x: touch.clientX, y: touch.clientY };
-    pressRect.current = event.currentTarget.getBoundingClientRect();
+    pressRect.current =
+      bubbleRef.current?.getBoundingClientRect() ||
+      event.currentTarget.getBoundingClientRect();
     moved.current = false;
     cancelPress();
     timer.current = setTimeout(() => {
-      if (!moved.current) onMenu?.(message, pressRect.current);
+      if (moved.current) return;
+      // Swallow the click produced by lifting the finger, otherwise the menu
+      // would close immediately after opening.
+      const guard = (clickEvent) => {
+        if (bubbleRef.current && bubbleRef.current.contains(clickEvent.target)) {
+          clickEvent.stopPropagation();
+          clickEvent.preventDefault();
+        }
+        document.removeEventListener('click', guard, true);
+      };
+      document.addEventListener('click', guard, true);
+      setTimeout(() => document.removeEventListener('click', guard, true), 1500);
+      onMenu?.(message, pressRect.current);
     }, 500);
   };
 
@@ -118,7 +164,11 @@ export default function MessageGroup({
         onContextMenu={(event) => {
           event.preventDefault();
           if (!selectMode) {
-            onMenu?.(message, event.currentTarget.getBoundingClientRect());
+            onMenu?.(
+              message,
+              bubbleRef.current?.getBoundingClientRect() ||
+                event.currentTarget.getBoundingClientRect()
+            );
           }
         }}
         onClick={() => {
@@ -140,7 +190,10 @@ export default function MessageGroup({
             isMe ? 'items-end' : 'items-start',
           ].join(' ')}
         >
-          <div className={['relative rounded-xl px-3 py-2', bubbleClass].join(' ')}>
+          <div
+            ref={bubbleRef}
+            className={['relative rounded-xl px-3 py-2', bubbleClass].join(' ')}
+          >
             <span
               className={
                 isMe
@@ -148,7 +201,11 @@ export default function MessageGroup({
                   : 'absolute -left-[6px] top-3 h-0 w-0 border-y-[6px] border-y-transparent border-r-[6px] border-r-white dark:border-r-[#2C2C30]'
               }
             />
-            <div className="space-y-1.5">
+            <div
+              ref={contentRef}
+              tabIndex={-1}
+              className="space-y-1.5 outline-none"
+            >
               <MessageBlock
                 message={message}
                 isMe={isMe}

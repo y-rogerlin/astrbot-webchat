@@ -85,7 +85,7 @@ export default function MessageActions({ state, onClose, onAction }) {
       top,
       left,
       above,
-      arrow: Math.max(16, Math.min(anchorX - left, width - 16)),
+      arrow: Math.max(14, Math.min(anchorX - left, width - 14)),
     });
     setShown(false);
     setClosing(false);
@@ -93,14 +93,31 @@ export default function MessageActions({ state, onClose, onAction }) {
     return () => cancelAnimationFrame(frame);
   }, [state]);
 
-  useEffect(() => () => clearTimeout(closeTimer.current), []);
-
   const close = useCallback(() => {
     if (closing) return;
     setClosing(true);
     clearTimeout(closeTimer.current);
     closeTimer.current = setTimeout(() => onClose?.(), 140);
   }, [closing, onClose]);
+
+  // Close on outside click / scroll. A drag on the native selection handles does
+  // not produce a click, so trimming the selection keeps the menu open.
+  useEffect(() => {
+    if (!state) return undefined;
+    const onDocClick = (event) => {
+      if (panelRef.current && panelRef.current.contains(event.target)) return;
+      close();
+    };
+    const onScroll = () => close();
+    document.addEventListener('click', onDocClick, true);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      document.removeEventListener('click', onDocClick, true);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [state, close]);
+
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
 
   if (!state) return null;
   const { message } = state;
@@ -127,10 +144,9 @@ export default function MessageActions({ state, onClose, onAction }) {
   const offset = pos && pos.above ? 8 : -8;
 
   return (
-    <div className="fixed inset-0 z-[78]" onClick={close}>
+    <div className="pointer-events-none fixed inset-0 z-[78]">
       <div
         ref={panelRef}
-        onClick={(event) => event.stopPropagation()}
         style={{
           position: 'fixed',
           top: pos ? pos.top : -9999,
@@ -144,7 +160,7 @@ export default function MessageActions({ state, onClose, onAction }) {
             'transform 200ms cubic-bezier(0.2, 1.05, 0.35, 1), opacity 140ms ease-out',
           willChange: 'transform, opacity',
         }}
-        className="w-[min(300px,calc(100vw_-_16px))] rounded-xl bg-[#4C4C4C]/95 px-2 py-2 shadow-2xl backdrop-blur"
+        className="pointer-events-auto w-[min(240px,calc(100vw_-_16px))] rounded-xl bg-[#4C4C4C]/95 px-1.5 py-1.5 shadow-2xl backdrop-blur"
       >
         <div className="grid grid-cols-3">
           {items.map((item) => (
@@ -152,12 +168,12 @@ export default function MessageActions({ state, onClose, onAction }) {
               key={item.key}
               type="button"
               onClick={() => choose(item.key)}
-              className="flex flex-col items-center gap-1.5 rounded-lg py-2.5 text-white/95 transition-colors active:bg-white/10"
+              className="flex flex-col items-center gap-1 rounded-lg py-2 text-white/95 transition-colors active:bg-white/10"
             >
               <svg
                 viewBox="0 0 24 24"
-                width="24"
-                height="24"
+                width="20"
+                height="20"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="1.6"
@@ -166,7 +182,7 @@ export default function MessageActions({ state, onClose, onAction }) {
               >
                 {ICONS[item.icon]}
               </svg>
-              <span className="text-[12px] leading-4">{item.label}</span>
+              <span className="text-[11px] leading-4">{item.label}</span>
             </button>
           ))}
         </div>
@@ -174,10 +190,10 @@ export default function MessageActions({ state, onClose, onAction }) {
         <span
           style={{
             position: 'absolute',
-            left: pos ? pos.arrow - 6 : 0,
-            ...(pos && pos.above ? { bottom: -6 } : { top: -6 }),
-            width: 12,
-            height: 12,
+            left: pos ? pos.arrow - 5 : 0,
+            ...(pos && pos.above ? { bottom: -5 } : { top: -5 }),
+            width: 10,
+            height: 10,
             background: 'rgba(76,76,76,0.95)',
             transform: 'rotate(45deg)',
             borderRadius: 2,

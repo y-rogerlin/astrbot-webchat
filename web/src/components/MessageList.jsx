@@ -46,6 +46,7 @@ export default function MessageList({
   onLightbox,
   onRetry,
   onMenu,
+  menuMessageId = 0,
   selectMode = false,
   selectedIds,
   onToggleSelect,
@@ -161,6 +162,7 @@ export default function MessageList({
         onLightbox={onLightbox}
         onRetry={onRetry}
         onMenu={onMenu}
+        menuOpen={menuMessageId === group.messages[0].id}
         selectMode={selectMode}
         selected={Boolean(selectedIds && selectedIds.has(group.messages[0].id))}
         onToggleSelect={onToggleSelect}

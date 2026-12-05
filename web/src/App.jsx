@@ -578,7 +578,9 @@ export default function App() {
 
   const copyMessage = useCallback(
     async (message) => {
-      const text = messageText(message.segments);
+      // A trimmed selection wins over the whole message (QQ-style select-then-copy).
+      const selected = window.getSelection?.()?.toString().trim();
+      const text = selected || messageText(message.segments);
       if (!text) {
         showToast('这条消息没有可复制的文字');
         return;
@@ -809,6 +811,7 @@ export default function App() {
               onLightbox={setLightbox}
               onRetry={retry}
               onMenu={openMessageMenu}
+              menuMessageId={menuMessage ? menuMessage.message.id : 0}
               selectMode={selectMode}
               selectedIds={new Set(selectedIds)}
               onToggleSelect={toggleSelect}
