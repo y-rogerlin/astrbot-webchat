@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+
 const RECALL_WINDOW = 60;
 
 export function canRecall(message) {
@@ -6,62 +8,141 @@ export function canRecall(message) {
   return age <= RECALL_WINDOW;
 }
 
+const ICONS = {
+  copy: (
+    <>
+      <rect x="8" y="8" width="11" height="11" rx="2.5" />
+      <path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8" />
+    </>
+  ),
+  part: (
+    <>
+      <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
+      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+    </>
+  ),
+  quote: (
+    <>
+      <path d="M4 5h16v11H9l-4 3v-3H4z" />
+      <path d="M9 9h.01M13 9h.01" />
+    </>
+  ),
+  recall: (
+    <>
+      <path d="M4 9h9a5 5 0 0 1 0 10H8" />
+      <path d="M8 5l-4 4 4 4" />
+    </>
+  ),
+  delete: (
+    <>
+      <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13" />
+      <path d="M10 11v5M14 11v5" />
+    </>
+  ),
+  multi: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M8.5 12.2l2.4 2.4 4.6-5" />
+    </>
+  ),
+};
+
 export default function MessageActions({ state, onClose, onAction }) {
+  const panelRef = useRef(null);
+  const [pos, setPos] = useState(null);
+
+  useLayoutEffect(() => {
+    if (!state || !panelRef.current) {
+      setPos(null);
+      return;
+    }
+    const panel = panelRef.current;
+    const width = panel.offsetWidth;
+    const height = panel.offsetHeight;
+    const rect = state.rect || { left: window.innerWidth / 2, width: 0, top: 0, bottom: 0 };
+    const anchorX = rect.left + rect.width / 2;
+    const left = Math.max(
+      8,
+      Math.min(anchorX - width / 2, window.innerWidth - width - 8)
+    );
+    let top = rect.top - height - 12;
+    let above = true;
+    if (top < 8) {
+      top = rect.bottom + 12;
+      above = false;
+    }
+    setPos({
+      top,
+      left,
+      above,
+      arrow: Math.max(16, Math.min(anchorX - left, width - 16)),
+    });
+  }, [state]);
+
   if (!state) return null;
   const { message } = state;
-  const recallable = canRecall(message);
 
   const items = [
-    { key: 'copy', label: '复制' },
-    { key: 'select-text', label: '选择文字' },
-    { key: 'quote', label: '引用' },
-    {
-      key: 'recall',
-      label: recallable ? '撤回' : '撤回（超过 1 分钟）',
-      disabled: !recallable,
-    },
-    { key: 'delete', label: '删除', danger: true },
-    { key: 'multi', label: '多选' },
+    { key: 'copy', label: '复制', icon: 'copy' },
+    { key: 'select-text', label: '部分选中', icon: 'part' },
+    { key: 'quote', label: '引用', icon: 'quote' },
   ];
+  if (canRecall(message)) {
+    items.push({ key: 'recall', label: '撤回', icon: 'recall' });
+  }
+  items.push({ key: 'delete', label: '删除', icon: 'delete' });
+  items.push({ key: 'multi', label: '多选', icon: 'multi' });
 
   return (
-    <div
-      className="fixed inset-0 z-[78] flex items-end justify-center bg-black/30"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-[78]" onClick={onClose}>
       <div
-        className="w-full max-w-[480px] rounded-t-2xl bg-white px-3 pb-[calc(12px_+_var(--safe-bottom))] pt-2 dark:bg-[#1F1F23]"
+        ref={panelRef}
         onClick={(event) => event.stopPropagation()}
+        style={{
+          position: 'fixed',
+          top: pos ? pos.top : -9999,
+          left: pos ? pos.left : -9999,
+          opacity: pos ? 1 : 0,
+        }}
+        className="w-[min(300px,calc(100vw_-_16px))] rounded-xl bg-[#4C4C4C]/95 px-2 py-2 shadow-2xl backdrop-blur"
       >
-        <div className="mx-auto mb-2 h-1 w-9 rounded-full bg-[#E5E5E5] dark:bg-[#3A3A3F]" />
-        {items.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            disabled={item.disabled}
-            onClick={() => {
-              if (item.disabled) return;
-              onAction(item.key, message);
-            }}
-            className={[
-              'flex h-11 w-full items-center justify-center rounded-lg text-[14px]',
-              item.disabled
-                ? 'text-[#C9C9CE] dark:text-[#5A5A60]'
-                : item.danger
-                  ? 'text-[#E5484D]'
-                  : 'text-[#1F2329] dark:text-[#F2F3F5]',
-            ].join(' ')}
-          >
-            {item.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={onClose}
-          className="mt-1 flex h-11 w-full items-center justify-center rounded-lg bg-[#F2F3F5] text-[14px] text-[#555] dark:bg-[#2C2C30] dark:text-[#CCC]"
-        >
-          取消
-        </button>
+        <div className="grid grid-cols-3">
+          {items.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => onAction(item.key, message)}
+              className="flex flex-col items-center gap-1.5 rounded-lg py-2.5 text-white/95 active:bg-white/10"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="24"
+                height="24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                {ICONS[item.icon]}
+              </svg>
+              <span className="text-[12px] leading-4">{item.label}</span>
+            </button>
+          ))}
+        </div>
+
+        <span
+          style={{
+            position: 'absolute',
+            left: pos ? pos.arrow - 6 : 0,
+            ...(pos && pos.above ? { bottom: -6 } : { top: -6 }),
+            width: 12,
+            height: 12,
+            background: 'rgba(76,76,76,0.95)',
+            transform: 'rotate(45deg)',
+            borderRadius: 2,
+          }}
+        />
       </div>
     </div>
   );

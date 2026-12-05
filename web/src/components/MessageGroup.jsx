@@ -20,6 +20,7 @@ export default function MessageGroup({
   const timer = useRef(null);
   const origin = useRef({ x: 0, y: 0 });
   const moved = useRef(false);
+  const pressRect = useRef(null);
 
   useEffect(
     () => () => {
@@ -63,10 +64,11 @@ export default function MessageGroup({
     const touch = event.touches ? event.touches[0] : event;
     if (!touch) return;
     origin.current = { x: touch.clientX, y: touch.clientY };
+    pressRect.current = event.currentTarget.getBoundingClientRect();
     moved.current = false;
     cancelPress();
     timer.current = setTimeout(() => {
-      if (!moved.current) onMenu?.(message);
+      if (!moved.current) onMenu?.(message, pressRect.current);
     }, 500);
   };
 
@@ -115,7 +117,9 @@ export default function MessageGroup({
         onTouchCancel={cancelPress}
         onContextMenu={(event) => {
           event.preventDefault();
-          if (!selectMode) onMenu?.(message);
+          if (!selectMode) {
+            onMenu?.(message, event.currentTarget.getBoundingClientRect());
+          }
         }}
         onClick={() => {
           if (selectMode) onToggleSelect?.(message.id);

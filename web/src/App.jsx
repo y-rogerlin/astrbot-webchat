@@ -697,9 +697,9 @@ export default function App() {
   );
 
   const openMessageMenu = useCallback(
-    (message) => {
+    (message, rect) => {
       if (selectMode) return;
-      setMenuMessage({ message });
+      setMenuMessage({ message, rect });
     },
     [selectMode]
   );
