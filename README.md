@@ -24,7 +24,8 @@ AstrBot WebChat 是一个自托管的 AstrBot 网页聊天前端，附带可选�
 * 每条消息独立气泡，不合并
 * 长按消息：复制、选择文字、引用、撤回（1 分钟内）、删除、多选
 * SQLite 聊天记录
-* 网页访问密码
+* 网页访问密码（PBKDF2 存储，首次部署随机初始密码并强制修改）
+* 应用层加密：API 与 WebSocket 走 X25519 + ChaCha20-Poly1305 信封（仅防被动窃听，见下文）
 * 自定义聊天背景、机器人头像、我的头像
 * 每个会话独立的机器人显示名与对端昵称
 * Android WebView 壳：首次启动填写服务器地址、相册选图、返回键、断网重试、深色状态栏同步
@@ -102,6 +103,8 @@ http://YOUR\_SERVER\_IP:8090
 
    使用 .env 中设置的密码登录。
 
+   > 默认地址是明文 **HTTP**，只建议在内网或本机使用；对公网开放前请先按下方「安全建议」套上 HTTPS。
+
 ### 配置项
 
 |变量|默认值|说明|
@@ -116,6 +119,7 @@ http://YOUR\_SERVER\_IP:8090
 |ONEBOT\_ACCESS\_TOKEN|空|反向 WebSocket token|
 |PUBLIC\_BASE\_URL|http://webchat:8090|AstrBot 拉取上传图片的地址|
 |ASTRBOT\_DATA\_DIR|/astrbot-data|挂载的 AstrBot 数据目录|
+|WEBCHAT\_E2E|1|应用层加密开关；设为 0 可整体关闭（排障用，重启生效）|
 
 环境变量只在**首次启动**时用于创建默认会话；之后所有会话都可以在网页里增删改（点顶部标题），保存后立即重连。换网段时只改会话的地址即可。
 
@@ -209,11 +213,41 @@ Android 目录是可选的 WebView 壳。仓库的 release/chat.apk 提供通用
 
 ### 安全建议
 
-* 部署前务必修改 WEBCHAT\_PASSWORD。
+> **⚠️ HTTP 本身不安全。**
+> 本项目默认跑在**明文 HTTP** 上。HTTP 不提供任何传输层保护：同一网络里的其他人可以嗅探流量、篡改响应、往页面里注入脚本；Cookie 没有 `Secure` 标记，登录态也可能被截获。
+>
+> 内置的[应用层加密](#传输加密)只能提高**被动窃听**的门槛——抓包看不到消息明文；它**不能**替代 HTTPS：能改包的人可以顺手改掉页面里的 JS，加密就形同虚设，而且图片、静态资源、`/healthz` 仍然是明文。
+>
+> **对公网开放时请务必套一层 HTTPS**（Caddy、Nginx、Cloudflare Tunnel 等）。这是唯一能真正解决明文问题的做法。
+
+* 部署前务必修改 WEBCHAT\_PASSWORD（首次部署会生成随机密码并要求立即修改）。
 * 默认 compose 使用 HTTP。对公网开放时请放在 HTTPS 后面，例如 Caddy、Nginx 或 Cloudflare Tunnel。
 * Android 壳默认允许 HTTP 明文访问。生产环境请改成 HTTPS，并移除 usesCleartextTraffic。
 * 任何拿到网页密码的人都能以配置的 USER\_ID 向 AstrBot 发消息，请保管好密码。
-* 上传图片受登录 Cookie 保护；AstrBot 通过短时签名 URL 拉取图片。
+* 别把 6199（OneBot 反向 WS）和 6185（AstrBot 面板）直接暴露到公网；6199 请绑定回环并设置 token。
+* 上传图片受登录 Cookie 保护；AstrBot 通过签名 URL 拉取图片（当前签名不携带时效，泄漏后长期有效）。
+
+### 传输加密
+
+从 1.2.0 起，浏览器与 WebChat 服务端之间的 API 与 WebSocket 默认做应用层加密：
+
+* 每个标签页生成临时 **X25519** 密钥对，与服务器握手后经 **HKDF-SHA256** 派生两把 **ChaCha20-Poly1305** 会话密钥（上下行各一把）。
+* 请求体、响应体、WebSocket 帧都封装成 `{sid, n, ct}` 信封，登录密码也在信封内；`n` 递增，服务端拒绝重放帧。
+* 覆盖范围：`/api/*` 的 JSON 数据、WebSocket 全部帧。
+* **不覆盖**：图片上传/下载（`/uploads`、`/theme`、`/astrbot-media`）、`/static/*`、`/healthz`。
+* 关闭方式：设置 `WEBCHAT_E2E=0` 并重启容器；前端会探测 `/api/crypto` 自动降级。
+
+它和 HTTPS 的能力差别：
+
+| | 应用层加密 | HTTPS |
+|-|-|-|
+| 被动抓包看不到消息内容 | ✅ | ✅ |
+| 防主动中间人篡改 | ❌ | ✅ |
+| 保护 Cookie / 登录态 | ❌ | ✅ |
+| 保护图片与静态资源 | ❌ | ✅ |
+| 需要域名或证书 | 不需要 | 需要 |
+
+**结论：应用层加密是"没条件上 HTTPS"时的补充，不是替代品。**
 
 ### License
 
@@ -237,7 +271,8 @@ It connects directly to AstrBot as a OneBot v11 reverse WebSocket client, enabli
 * One bubble per message, no grouping
 * Long-press a message: copy, select text, quote, recall (within 1 minute), delete, multi-select
 * SQLite chat history
-* Password-protected web access
+* Password-protected web access (PBKDF2 hashes; a random initial password is generated on first start and must be changed)
+* Application-layer encryption: API and WebSocket payloads use X25519 + ChaCha20-Poly1305 envelopes (passive eavesdropping only — see below)
 * Custom chat background, bot avatar and user avatar
 * Per-session bot display name and peer nickname
 * Android shell with first-launch server setup, image picker, back navigation, offline retry and dark status bar
@@ -315,6 +350,8 @@ http://YOUR\_SERVER\_IP:8090
 
    Log in with the password from .env.
 
+   > The default URL is plain **HTTP**, which is fine for a LAN or localhost only. Put it behind HTTPS before exposing it to the internet (see Security Notes).
+
 ### Configuration
 
 |Variable|Default|Description|
@@ -329,6 +366,7 @@ http://YOUR\_SERVER\_IP:8090
 |ONEBOT\_ACCESS\_TOKEN|empty|Reverse WebSocket token|
 |PUBLIC\_BASE\_URL|http://webchat:8090|URL AstrBot uses to fetch uploaded images|
 |ASTRBOT\_DATA\_DIR|/astrbot-data|Mounted AstrBot data directory|
+|WEBCHAT\_E2E|1|Application-layer encryption switch; set to 0 to disable (troubleshooting, restart required)|
 
 Environment variables are only used on the **first start** to create the default session. After that, every session can be added, edited or deleted in the web UI (tap the title bar); changes reconnect immediately and do not need a container rebuild. When the network segment changes, just edit the session address.
 
@@ -422,11 +460,41 @@ The android directory is an optional WebView wrapper. The repository provides a 
 
 ### Security Notes
 
-* Change WEBCHAT\_PASSWORD before exposing the service.
+> **⚠️ Plain HTTP is not secure.**
+> This project runs on **plain HTTP** by default. HTTP offers no transport protection at all: anyone on the same network can sniff traffic, tamper with responses and inject scripts into the page; cookies carry no `Secure` flag, so a session can be stolen.
+>
+> The built-in [application-layer encryption](#transport-encryption) only raises the bar for **passive eavesdropping** — a packet capture no longer shows message plaintext. It is **not** a replacement for HTTPS: whoever can modify packets can also modify the JavaScript that ships the crypto, and images, static assets and `/healthz` stay in plaintext.
+>
+> **Always put it behind HTTPS** when exposed to the internet (Caddy, Nginx, Cloudflare Tunnel, ...). That is the only real fix for plaintext transport.
+
+* Change WEBCHAT\_PASSWORD before exposing the service (a random initial password is generated on first start and must be changed on first login).
 * The default compose uses HTTP. Put it behind HTTPS (Caddy, Nginx, Cloudflare Tunnel, etc.) for internet-facing deployments.
 * The Android shell allows cleartext HTTP by default. Switch to HTTPS and remove usesCleartextTraffic for production.
 * Anyone with the web password can send messages as the configured USER\_ID. Keep the password private.
-* Uploaded images are protected by the login cookie. AstrBot fetches them through short-lived signed URLs.
+* Do not expose 6199 (OneBot reverse WS) or 6185 (AstrBot panel) to the internet; bind 6199 to loopback and set a token.
+* Uploaded images are protected by the login cookie. AstrBot fetches them through signed URLs (the current signature has no expiry, so a leaked URL stays valid).
+
+### Transport Encryption
+
+Since 1.2.0 the API and WebSocket traffic between the browser and the WebChat server is encrypted at the application layer:
+
+* Every tab generates an ephemeral **X25519** key pair and performs a handshake; **HKDF-SHA256** derives two **ChaCha20-Poly1305** session keys (one per direction).
+* Request bodies, responses and WebSocket frames are wrapped in `{sid, n, ct}` envelopes — the login password included. `n` increments and the server rejects replayed frames.
+* Covered: JSON data under `/api/*` and all WebSocket frames.
+* **Not covered**: image upload/download (`/uploads`, `/theme`, `/astrbot-media`), `/static/*`, `/healthz`.
+* Disable with `WEBCHAT_E2E=0` and a restart; the client probes `/api/crypto` and falls back automatically.
+
+How it compares with HTTPS:
+
+| | App-layer encryption | HTTPS |
+|-|-|-|
+| Passive sniffing cannot read messages | ✅ | ✅ |
+| Protects against active MITM tampering | ❌ | ✅ |
+| Protects cookies / session | ❌ | ✅ |
+| Protects images and static assets | ❌ | ✅ |
+| Requires a domain or certificate | No | Yes |
+
+**In short: app-layer encryption is a stopgap when HTTPS is not available — not a substitute.**
 
 ### License
 
