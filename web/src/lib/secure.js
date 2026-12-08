@@ -18,6 +18,12 @@ const decoder = new TextDecoder();
 const HKDF_INFO = encoder.encode('webchat-e2e-v1');
 
 let channel = null;
+let lastHandshakeMs = 0;
+
+/** Milliseconds spent in the last X25519 handshake (0 when not yet done). */
+export function handshakeMs() {
+  return lastHandshakeMs;
+}
 let pending = null;
 let required = null;
 let requiredPromise = null;
@@ -69,6 +75,7 @@ async function ensureChannel() {
   if (channel) return channel;
   if (!pending) {
     pending = (async () => {
+      const startedAt = typeof performance !== 'undefined' ? performance.now() : 0;
       const secret = x25519.utils.randomSecretKey();
       const publicKey = x25519.getPublicKey(secret);
       const response = await fetch('/api/handshake', {
@@ -88,6 +95,9 @@ async function ensureChannel() {
         s2c: okm.slice(32),
         counter: 0,
       };
+      if (typeof performance !== 'undefined') {
+        lastHandshakeMs = Math.round(performance.now() - startedAt);
+      }
       return channel;
     })().finally(() => {
       pending = null;

@@ -12,6 +12,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -37,6 +38,8 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashMap;
@@ -50,6 +53,12 @@ public class MainActivity extends Activity {
     private String homeUrl;
     private String homeHost;
     private String homeOrigin;
+    // Bundled assets are tiny; keep them in memory so repeated launches do not
+    // hit the APK zip on every request.
+    private final Map<String, byte[]> assetCache = new HashMap<>();
+    private int interceptCount = 0;
+    private long pageStartAt = 0;
+    private long lastPageMs = -1;
     private WebView webView;
     private ProgressBar progressBar;
     private LinearLayout errorView;
@@ -134,7 +143,15 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                pageStartAt = SystemClock.elapsedRealtime();
                 hideError();
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                if (pageStartAt > 0) {
+                    lastPageMs = SystemClock.elapsedRealtime() - pageStartAt;
+                }
             }
 
             @Override
@@ -274,6 +291,7 @@ public class MainActivity extends Activity {
         if (rawPath == null || rawPath.isEmpty()) return null;
         String path = rawPath.replaceAll("/{2,}", "/");
         String asset;
+        boolean hashed = false;
         if ("/".equals(path)
                 || "/index.html".equals(path)
                 || path.endsWith("/chat")
@@ -286,14 +304,32 @@ public class MainActivity extends Activity {
             String relative = path.substring(index + "/static/".length());
             if (relative.isEmpty() || relative.contains("..")) return null;
             asset = "www/" + relative;
+            hashed = relative.contains("/assets/");
         }
         try {
-            InputStream stream = getAssets().open(asset);
+            byte[] body = assetCache.get(asset);
+            if (body == null) {
+                InputStream stream = getAssets().open(asset);
+                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                byte[] chunk = new byte[8192];
+                int read;
+                while ((read = stream.read(chunk)) > 0) {
+                    buffer.write(chunk, 0, read);
+                }
+                stream.close();
+                body = buffer.toByteArray();
+                assetCache.put(asset, body);
+            }
             String mime = mimeFor(asset);
             String charset = mime.startsWith("text/") || mime.contains("javascript") ? "utf-8" : null;
             Map<String, String> headers = new HashMap<>();
-            headers.put("Cache-Control", "no-cache");
-            return new WebResourceResponse(mime, charset, 200, "OK", headers, stream);
+            headers.put("Content-Length", String.valueOf(body.length));
+            headers.put(
+                    "Cache-Control",
+                    hashed ? "public, max-age=31536000, immutable" : "no-cache");
+            interceptCount++;
+            return new WebResourceResponse(
+                    mime, charset, 200, "OK", headers, new ByteArrayInputStream(body));
         } catch (IOException error) {
             return null;
         }
@@ -580,6 +616,20 @@ public class MainActivity extends Activity {
                 return read > 0 ? new String(buffer, 0, read, "UTF-8").trim() : "";
             } catch (Exception error) {
                 return "";
+            }
+        }
+
+        /** Startup diagnostics shown on the settings page. */
+        @JavascriptInterface
+        public String getDiagnostics() {
+            try {
+                org.json.JSONObject json = new org.json.JSONObject();
+                json.put("pageMs", lastPageMs);
+                json.put("intercepts", interceptCount);
+                json.put("assetVersion", getAssetVersion());
+                return json.toString();
+            } catch (Exception error) {
+                return "{}";
             }
         }
     }

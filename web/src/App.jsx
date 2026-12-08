@@ -10,7 +10,7 @@ import Shell from './components/Shell';
 import WelcomePage from './components/WelcomePage';
 import LogsPage from './components/LogsPage';
 import SettingsPage from './components/SettingsPage';
-import { apiFetch, decodeFrame, encodeFrame, resetChannel, socketUrl } from './lib/secure';
+import { apiFetch, decodeFrame, encodeFrame, handshakeMs, resetChannel, socketUrl } from './lib/secure';
 import Toast from './components/Toast';
 import Lightbox from './components/Lightbox';
 import MessageActions from './components/MessageActions';
@@ -26,6 +26,16 @@ const EMPTY_THEME = {
   user_avatar: null,
   bot_name: '机器人',
 };
+
+const BOOT_AT = typeof performance !== 'undefined' ? performance.now() : 0;
+
+function markBoot(stage) {
+  if (typeof window === 'undefined') return;
+  const boot = window.__wcBoot || {};
+  boot[stage] = Math.round(performance.now() - BOOT_AT);
+  boot.handshakeMs = handshakeMs();
+  window.__wcBoot = boot;
+}
 
 const ROUTES = ['/', '/chat', '/logs', '/settings'];
 
@@ -269,6 +279,7 @@ export default function App() {
           setMessages(Array.isArray(payload.messages) ? payload.messages : []);
         }
         setTyping(Boolean(payload.typing));
+        markBoot('wsReady');
         return;
       }
 
@@ -488,6 +499,7 @@ export default function App() {
     activeRef.current = Number(meData.active || 0);
     setActiveId(activeRef.current);
     setAuthState('chat');
+    markBoot('meDone');
   }, []);
 
   const login = useCallback(

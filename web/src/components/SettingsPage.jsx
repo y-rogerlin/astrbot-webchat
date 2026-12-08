@@ -52,6 +52,7 @@ export default function SettingsPage({
   const [changing, setChanging] = useState(false);
   const [appAsset, setAppAsset] = useState('');
   const [assetMismatch, setAssetMismatch] = useState(false);
+  const [diag, setDiag] = useState(null);
   const fileRef = useRef(null);
   const slotRef = useRef(null);
 
@@ -68,6 +69,16 @@ export default function SettingsPage({
     }
     if (!value) return;
     setAppAsset(value);
+    try {
+      const nativeDiag =
+        typeof bridge.getDiagnostics === 'function'
+          ? JSON.parse(bridge.getDiagnostics() || '{}')
+          : {};
+      const boot = (typeof window !== 'undefined' && window.__wcBoot) || {};
+      setDiag({ ...nativeDiag, ...boot });
+    } catch (error) {
+      /* diagnostics are best-effort */
+    }
     apiFetch('/api/assets', { cache: 'no-store' })
       .then((response) => response.json())
       .then((data) => {
@@ -335,6 +346,23 @@ export default function SettingsPage({
                   >
                     {appAsset}
                     {assetMismatch ? '（与服务器不一致）' : ''}
+                  </span>
+                </div>
+              ) : null}
+              {diag ? (
+                <div className="flex justify-between gap-3">
+                  <span className="shrink-0">启动耗时</span>
+                  <span className="text-right text-[#1F2329] dark:text-[#F2F3F5]">
+                    {diag.pageMs >= 0 ? `页面 ${diag.pageMs}ms · ` : ''}
+                    首屏 {diag.meDone ?? '—'}ms · 握手 {diag.handshakeMs ?? '—'}ms
+                  </span>
+                </div>
+              ) : null}
+              {diag && diag.intercepts ? (
+                <div className="flex justify-between gap-3">
+                  <span className="shrink-0">内置资源命中</span>
+                  <span className="text-[#1F2329] dark:text-[#F2F3F5]">
+                    {diag.intercepts} 次
                   </span>
                 </div>
               ) : null}
