@@ -43,6 +43,10 @@ STATIC_DIR = Path(
 log = logging.getLogger("webchat")
 
 APP_VERSION = "1.2.0"
+# AstrBot prefixes reasoning models' output with this marker (see
+# core/pipeline/result_decorate/stage.py). Keep in sync with web/src/lib/reasoning.js.
+REASONING_PREFIX = "🤔 思考:"
+REASONING_SEPARATOR = "────"
 E2E_ENABLED = os.environ.get("WEBCHAT_E2E", "1") != "0"
 LOG_BUFFER: collections.deque[dict[str, Any]] = collections.deque(maxlen=300)
 
@@ -137,6 +141,9 @@ class Hub:
         sid = self.clients.get(ws)
         if sid is None:
             return
+        if not E2E_ENABLED or not sid:
+            await ws.send_json(payload)
+            return
         await ws.send_json(self.secure.seal_json(sid, payload))
 
     async def broadcast(self, payload: dict[str, Any]) -> None:
@@ -148,7 +155,10 @@ class Hub:
                 dead.append(ws)
                 continue
             try:
-                await ws.send_json(self.secure.seal_json(sid, payload))
+                if not E2E_ENABLED or not sid:
+                    await ws.send_json(payload)
+                else:
+                    await ws.send_json(self.secure.seal_json(sid, payload))
             except Exception:
                 dead.append(ws)
         for ws in dead:
@@ -173,6 +183,7 @@ class AppContext:
         self.status: dict[int, bool] = {}
         self.states: dict[int, str] = {}
         self.typing_tasks: dict[int, asyncio.Task[None]] = {}
+        self.typing: set[int] = set()
         self._id_seq = itertools.count(int(time.time() * 1000) % 1_000_000_000)
 
     def next_message_id(self) -> int:
@@ -434,6 +445,10 @@ class AppContext:
         task = self.typing_tasks.pop(session_id, None)
         if task is not None:
             task.cancel()
+        if value:
+            self.typing.add(session_id)
+        else:
+            self.typing.discard(session_id)
         await self.hub.broadcast(
             {"type": "typing", "session_id": session_id, "value": value}
         )
@@ -453,6 +468,40 @@ class AppContext:
             raise
 
     # ------------------------------------------------------------ web -> bot
+
+    async def send_stop(self, session_id: int) -> bool:
+        """Ask AstrBot to stop the agent run for this session (`/stop`)."""
+        session_id = int(session_id)
+        session = await self.store.session(session_id)
+        client = self.conns.get(session_id)
+        if session is None or client is None or not client.connected:
+            return False
+        event = {
+            "post_type": "message",
+            "message_type": "private",
+            "sub_type": "friend",
+            "time": int(time.time()),
+            "self_id": int(session["self_id"]),
+            "user_id": int(session["user_id"]),
+            "message_id": self.next_message_id(),
+            "message": [{"type": "text", "data": {"text": "/stop"}}],
+            "raw_message": "/stop",
+            "font": 0,
+            "sender": {
+                "user_id": int(session["user_id"]),
+                "nickname": session["user_name"],
+                "card": "",
+                "role": "member",
+            },
+            "to_me": True,
+        }
+        try:
+            await client.send_event(event)
+            log.info("session %s: sent /stop to AstrBot", session_id)
+            return True
+        except Exception:
+            log.warning("session %s: failed to send /stop", session_id, exc_info=True)
+            return False
 
     async def resolve_session(self, raw: Any) -> dict[str, Any] | None:
         try:
@@ -512,7 +561,7 @@ class AppContext:
                 {
                     "type": "reply",
                     "id": quote_id,
-                    "text": flatten_text(quote_message["segments"])
+                    "text": _strip_reasoning(flatten_text(quote_message["segments"]))
                     if quote_message
                     else "",
                     "sender": quote_message["sender"]["name"]
@@ -714,13 +763,27 @@ class AppContext:
                 return {"message_id": self.next_message_id()}
             self.localize_images(segments)
 
+            ack = "".join(
+                str(segment.get("text") or "")
+                for segment in segments
+                if segment.get("type") == "text"
+            ).strip()
+            if ack.startswith("✅ Requested to stop") or ack.startswith(
+                "✅ No running tasks"
+            ):
+                log.info("session %s: suppressed /stop acknowledgement", session_id)
+                await self.set_typing(session_id, False)
+                return {"message_id": self.next_message_id()}
+
             for segment in segments:
                 if segment.get("type") == "reply" and segment.get("id"):
                     quoted = await self.store.get_by_onebot_id(
                         session_id, str(segment["id"])
                     )
                     if quoted is not None:
-                        segment["text"] = flatten_text(quoted["segments"])
+                        segment["text"] = _strip_reasoning(
+                            flatten_text(quoted["segments"])
+                        )
                         segment["sender"] = quoted["sender"]["name"]
 
             message_id = self.next_message_id()
@@ -935,6 +998,17 @@ class AppContext:
         }
 
 
+def _strip_reasoning(text: str) -> str:
+    """Drop AstrBot's ``🤔 思考: … ────`` prefix when building a preview."""
+    stripped = text.lstrip()
+    if not stripped.startswith(REASONING_PREFIX):
+        return text
+    index = stripped.find(REASONING_SEPARATOR)
+    if index == -1:
+        return ""
+    return stripped[index + len(REASONING_SEPARATOR) :].lstrip("\n").strip()
+
+
 def _preview_text(segments: list[dict[str, Any]]) -> str:
     """Short one-line preview for the session list."""
     parts: list[str] = []
@@ -943,7 +1017,7 @@ def _preview_text(segments: list[dict[str, Any]]) -> str:
             continue
         kind = segment.get("type")
         if kind == "text":
-            parts.append(str(segment.get("text") or ""))
+            parts.append(_strip_reasoning(str(segment.get("text") or "")))
         elif kind == "image":
             parts.append("[图片]")
         elif kind == "face":
@@ -1545,6 +1619,11 @@ async def message_recall(request: web.Request) -> web.StreamResponse:
             "message": updated,
         }
     )
+    # Recalling a message is also the signal to abort a reply that is still
+    # being generated for this session.
+    if int(message["session_id"]) in ctx.typing:
+        await ctx.send_stop(message["session_id"])
+        await ctx.set_typing(message["session_id"], False)
     return web.json_response({"ok": True, "message": updated})
 
 
@@ -1897,11 +1976,13 @@ async def websocket(request: web.Request) -> web.StreamResponse:
     if not ctx.auth.is_authenticated(request):
         return web.json_response({"ok": False, "error": "未登录"}, status=401)
     sid = request.query.get("sid", "")
-    if ctx.secure.get(sid) is None:
+    if E2E_ENABLED and ctx.secure.get(sid) is None:
         log.warning("websocket rejected: unknown channel sid=%r", sid[:8])
         return web.json_response(
             {"ok": False, "error": "加密通道未建立", "code": "channel"}, status=428
         )
+    if not E2E_ENABLED:
+        sid = ""
 
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=4 * 1024 * 1024)
     await ws.prepare(request)
@@ -1913,11 +1994,16 @@ async def websocket(request: web.Request) -> web.StreamResponse:
             if message.type == WSMsgType.TEXT:
                 try:
                     envelope = json.loads(message.data)
-                    if not isinstance(envelope, dict) or envelope.get("sid") != sid:
+                    if not isinstance(envelope, dict):
                         continue
-                    data = ctx.secure.open_json(
-                        sid, int(envelope.get("n")), str(envelope.get("ct"))
-                    )
+                    if E2E_ENABLED:
+                        if envelope.get("sid") != sid:
+                            continue
+                        data = ctx.secure.open_json(
+                            sid, int(envelope.get("n")), str(envelope.get("ct"))
+                        )
+                    else:
+                        data = envelope
                 except Exception:
                     continue
                 kind = data.get("type")

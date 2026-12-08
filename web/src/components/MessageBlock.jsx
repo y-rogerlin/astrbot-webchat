@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { previewText } from '../lib/format';
+import { splitReasoning } from '../lib/reasoning';
 
 function Quote({ reply, isMe }) {
   return (
@@ -83,8 +85,61 @@ function ForwardCard({ segment, isMe }) {
   );
 }
 
+function ReasoningBlock({ text, isMe }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div
+      className={[
+        'mb-1.5 overflow-hidden rounded-md border',
+        isMe
+          ? 'border-white/30 bg-white/10'
+          : 'border-[#E5E5E5] bg-[#F7F7F9] dark:border-[#3A3A3F] dark:bg-[#26262A]',
+      ].join(' ')}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left"
+      >
+        <span className="text-[12px]">💭</span>
+        <span
+          className={[
+            'text-[11px]',
+            isMe ? 'text-white/85' : 'text-[#777] dark:text-[#AAA]',
+          ].join(' ')}
+        >
+          思考过程
+        </span>
+        <span
+          className={[
+            'ml-auto text-[10px]',
+            isMe ? 'text-white/60' : 'text-[#999] dark:text-[#888]',
+          ].join(' ')}
+        >
+          {open ? '收起' : '展开'}
+        </span>
+      </button>
+      {open ? (
+        <div
+          className={[
+            'max-h-[260px] overflow-y-auto whitespace-pre-wrap break-words border-t px-2 py-1.5 text-[11px] leading-[1.6]',
+            isMe
+              ? 'border-white/20 text-white/75'
+              : 'border-[#E5E5E5] text-[#777] dark:border-[#3A3A3F] dark:text-[#AAA]',
+          ].join(' ')}
+        >
+          {text}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export default function MessageBlock({ message, isMe, onLightbox }) {
-  const segments = Array.isArray(message.segments) ? message.segments : [];
+  const { reasoning, segments } = splitReasoning(
+    Array.isArray(message.segments) ? message.segments : []
+  );
   const reply = segments.find((segment) => segment.type === 'reply');
   const content = segments.filter((segment) => segment.type !== 'reply');
   const blocks = [];
@@ -160,9 +215,10 @@ export default function MessageBlock({ message, isMe, onLightbox }) {
 
   return (
     <div className="space-y-1.5 text-[15px] leading-[1.5]">
+      {reasoning ? <ReasoningBlock text={reasoning} isMe={isMe} /> : null}
       {reply ? <Quote reply={reply} isMe={isMe} /> : null}
       {blocks}
-      {!reply && blocks.length === 0 ? (
+      {!reasoning && !reply && blocks.length === 0 ? (
         <span className="text-[13px] opacity-60">[空消息]</span>
       ) : null}
     </div>

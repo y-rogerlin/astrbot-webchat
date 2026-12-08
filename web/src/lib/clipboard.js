@@ -1,4 +1,6 @@
 /** Copy helper that also works on plain http:// where navigator.clipboard is absent. */
+import { parseReasoning } from './reasoning';
+
 export async function copyText(text) {
   if (!text) return false;
   try {
@@ -27,11 +29,14 @@ export async function copyText(text) {
   }
 }
 
-/** Pure text of a message (images/faces are skipped). */
+/** Pure text of a message (images/faces and the reasoning block are skipped). */
 export function messageText(segments) {
   return (segments || [])
     .filter((segment) => segment && segment.type === 'text')
-    .map((segment) => segment.text || '')
+    .map((segment) => {
+      const parsed = parseReasoning(segment.text || '');
+      return parsed ? parsed.body : segment.text || '';
+    })
     .join('')
     .trim();
 }
