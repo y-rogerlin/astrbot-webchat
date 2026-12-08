@@ -53,12 +53,12 @@ def _asset_version() -> str:
 
 ASSET_VERSION = _asset_version()
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 # AstrBot prefixes reasoning models' output with this marker (see
 # core/pipeline/result_decorate/stage.py). Keep in sync with web/src/lib/reasoning.js.
 REASONING_PREFIX = "🤔 思考:"
 REASONING_SEPARATOR = "────"
-E2E_ENABLED = os.environ.get("WEBCHAT_E2E", "1") != "0"
+DEFAULT_E2E = os.environ.get("WEBCHAT_E2E", "1") != "0"
 LOG_BUFFER: collections.deque[dict[str, Any]] = collections.deque(maxlen=300)
 
 
@@ -152,7 +152,7 @@ class Hub:
         sid = self.clients.get(ws)
         if sid is None:
             return
-        if not E2E_ENABLED or not sid:
+        if not self.secure.enabled or not sid:
             await ws.send_json(payload)
             return
         await ws.send_json(self.secure.seal_json(sid, payload))
@@ -166,7 +166,7 @@ class Hub:
                 dead.append(ws)
                 continue
             try:
-                if not E2E_ENABLED or not sid:
+                if not self.secure.enabled or not sid:
                     await ws.send_json(payload)
                 else:
                     await ws.send_json(self.secure.seal_json(sid, payload))
@@ -184,6 +184,7 @@ class AppContext:
         AVATAR_DIR.mkdir(parents=True, exist_ok=True)
         self.store = Store(config.DATA_DIR / "webchat.db")
         self.secure = SecureChannel()
+        self.secure.enabled = DEFAULT_E2E
         self.hub = Hub(self.secure)
         self.auth = Auth(config.WEBCHAT_PASSWORD or "unused", config.DATA_DIR)
         self.password_hash = ""
@@ -212,6 +213,11 @@ class AppContext:
         self.password_hash = values.get("webchat.password_hash") or ""
         self.username = values.get("webchat.username") or "webchat"
         self.must_change = values.get("webchat.password_initial") == "1"
+
+        stored_e2e = values.get("webchat.e2e")
+        if stored_e2e is not None:
+            self.secure.enabled = stored_e2e == "1"
+        log.info("webchat: transport encryption %s", "on" if self.secure.enabled else "off")
 
         if not self.password_hash:
             if config.WEBCHAT_PASSWORD:
@@ -1113,13 +1119,13 @@ async def encrypted_channel(
     request: web.Request, handler: Any
 ) -> web.StreamResponse:
     """Decrypt JSON request bodies and seal JSON responses (see secure.py)."""
-    if not E2E_ENABLED:
+    ctx = _ctx(request)
+    if not ctx.secure.enabled:
         return await handler(request)
     path = request.path
     if not path.startswith("/api/") or path in ("/api/handshake", "/api/crypto"):
         return await handler(request)
 
-    ctx = _ctx(request)
     multipart = request.content_type.startswith("multipart/")
     if request.method == "GET" or multipart:
         sid = request.headers.get("X-SC-Sid", "")
@@ -1596,6 +1602,24 @@ async def session_avatar_file(request: web.Request) -> web.StreamResponse:
 RECALL_WINDOW = 60.0
 
 
+async def security_settings(request: web.Request) -> web.StreamResponse:
+    """Toggle application-layer transport encryption at runtime."""
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "请求格式错误"}, status=400)
+    enabled = bool(data.get("e2e"))
+    ctx.secure.enabled = enabled
+    await ctx.store.set_setting("webchat.e2e", "1" if enabled else "0")
+    log.warning(
+        "transport encryption %s via settings", "enabled" if enabled else "disabled"
+    )
+    return web.json_response({"ok": True, "e2e": enabled})
+
+
 async def assets_info(request: web.Request) -> web.StreamResponse:
     ctx = _ctx(request)
     if not ctx.auth.is_authenticated(request):
@@ -1971,8 +1995,9 @@ async def astrbot_media(request: web.Request) -> web.StreamResponse:
 
 async def crypto_info(request: web.Request) -> web.StreamResponse:
     """Plaintext probe so the client knows whether it must encrypt."""
+    ctx = _ctx(request)
     return web.json_response(
-        {"ok": True, "required": E2E_ENABLED, "version": APP_VERSION}
+        {"ok": True, "required": ctx.secure.enabled, "version": APP_VERSION}
     )
 
 
@@ -1994,12 +2019,12 @@ async def websocket(request: web.Request) -> web.StreamResponse:
     if not ctx.auth.is_authenticated(request):
         return web.json_response({"ok": False, "error": "未登录"}, status=401)
     sid = request.query.get("sid", "")
-    if E2E_ENABLED and ctx.secure.get(sid) is None:
+    if ctx.secure.enabled and ctx.secure.get(sid) is None:
         log.warning("websocket rejected: unknown channel sid=%r", sid[:8])
         return web.json_response(
             {"ok": False, "error": "加密通道未建立", "code": "channel"}, status=428
         )
-    if not E2E_ENABLED:
+    if not ctx.secure.enabled:
         sid = ""
 
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=4 * 1024 * 1024)
@@ -2014,7 +2039,7 @@ async def websocket(request: web.Request) -> web.StreamResponse:
                     envelope = json.loads(message.data)
                     if not isinstance(envelope, dict):
                         continue
-                    if E2E_ENABLED:
+                    if ctx.secure.enabled:
                         if envelope.get("sid") != sid:
                             continue
                         data = ctx.secure.open_json(
@@ -2087,6 +2112,7 @@ def create_app() -> web.Application:
     app.router.add_get("/session-avatar/{name}", session_avatar_file)
     app.router.add_get("/api/messages", messages_list)
     app.router.add_get("/api/assets", assets_info)
+    app.router.add_post("/api/security", security_settings)
     app.router.add_post("/api/messages/delete", messages_delete)
     app.router.add_post("/api/messages/{id}/recall", message_recall)
     app.router.add_delete("/api/messages/{id}", message_delete)

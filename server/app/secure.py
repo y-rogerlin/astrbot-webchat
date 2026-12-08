@@ -75,6 +75,9 @@ class SecureChannel:
 
     def __init__(self) -> None:
         self.channels: dict[str, Channel] = {}
+        # Runtime switch: the settings page can turn transport encryption off
+        # without restarting the container (see /api/security in main.py).
+        self.enabled = True
 
     # -- lifecycle ---------------------------------------------------------
     def handshake(self, client_pub_b64: str) -> dict[str, Any]:

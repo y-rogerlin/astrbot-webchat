@@ -619,6 +619,16 @@ public class MainActivity extends Activity {
             }
         }
 
+        /** Installed APK versionName, shown next to the server version. */
+        @JavascriptInterface
+        public String getAppVersion() {
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (Exception error) {
+                return "";
+            }
+        }
+
         /** Startup diagnostics shown on the settings page. */
         @JavascriptInterface
         public String getDiagnostics() {

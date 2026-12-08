@@ -53,11 +53,52 @@ export default function SettingsPage({
   const [appAsset, setAppAsset] = useState('');
   const [assetMismatch, setAssetMismatch] = useState(false);
   const [diag, setDiag] = useState(null);
+  const [e2e, setE2e] = useState(null);
+  const [appVersion, setAppVersion] = useState('');
   const fileRef = useRef(null);
   const slotRef = useRef(null);
 
   // Inside the Android shell the UI is bundled in the APK; warn when the
   // bundled build is older than the one the server is serving.
+  useEffect(() => {
+    fetch('/api/crypto', { cache: 'no-store' })
+      .then((response) => response.json())
+      .then((data) => setE2e(Boolean(data.required)))
+      .catch(() => {});
+    const shell = typeof window !== 'undefined' ? window.AstrBotApp : null;
+    if (shell && typeof shell.getAppVersion === 'function') {
+      try {
+        setAppVersion(String(shell.getAppVersion() || ''));
+      } catch (error) {
+        /* ignore */
+      }
+    }
+  }, []);
+
+  const toggleE2e = async () => {
+    if (e2e === null) return;
+    const target = !e2e;
+    setE2e(target);
+    try {
+      const response = await apiFetch('/api/security', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ e2e: target }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        setE2e(!target);
+        onToast(data.error || '设置失败');
+        return;
+      }
+      onToast(target ? '已开启加密，页面即将重新加载' : '已关闭加密，页面即将重新加载');
+      setTimeout(() => window.location.reload(), 700);
+    } catch (error) {
+      setE2e(!target);
+      onToast('设置失败，请检查网络');
+    }
+  };
+
   useEffect(() => {
     const bridge = typeof window !== 'undefined' ? window.AstrBotApp : null;
     if (!bridge || typeof bridge.getAssetVersion !== 'function') return;
@@ -324,12 +365,55 @@ export default function SettingsPage({
             </div>
           </Section>
 
+          <Section
+            title="安全"
+            hint="关闭后消息在链路上是明文，只建议在完全可信的内网使用；切换后页面会自动重新加载。"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[13px] text-[#1F2329] dark:text-[#F2F3F5]">
+                  传输加密
+                </div>
+                <div className="mt-0.5 text-[11px] text-[#999] dark:text-[#888]">
+                  X25519 握手 + ChaCha20-Poly1305
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(e2e)}
+                aria-label="传输加密"
+                disabled={e2e === null}
+                onClick={toggleE2e}
+                className={[
+                  'relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-40',
+                  e2e
+                    ? 'bg-[#12B7F5] dark:bg-[#1296DB]'
+                    : 'bg-[#D8D8DD] dark:bg-[#3A3A3F]',
+                ].join(' ')}
+              >
+                <span
+                  className={[
+                    'absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform',
+                    e2e ? 'translate-x-5' : 'translate-x-0',
+                  ].join(' ')}
+                />
+              </button>
+            </div>
+          </Section>
+
           <Section title="关于">
             <div className="space-y-1 text-[13px] text-[#666] dark:text-[#AAA]">
               <div className="flex justify-between">
-                <span>版本</span>
+                <span>服务端版本</span>
                 <span className="text-[#1F2329] dark:text-[#F2F3F5]">{version || '—'}</span>
               </div>
+              {appVersion ? (
+                <div className="flex justify-between">
+                  <span>App 版本</span>
+                  <span className="text-[#1F2329] dark:text-[#F2F3F5]">{appVersion}</span>
+                </div>
+              ) : null}
               <div className="flex justify-between">
                 <span>授权</span>
                 <span className="text-[#1F2329] dark:text-[#F2F3F5]">MIT</span>
