@@ -42,6 +42,17 @@ STATIC_DIR = Path(
 )
 log = logging.getLogger("webchat")
 
+
+def _asset_version() -> str:
+    """Short hash of the shipped index.html, used by the APK to detect drift."""
+    try:
+        return hashlib.sha256((STATIC_DIR / "index.html").read_bytes()).hexdigest()[:12]
+    except Exception:
+        return ""
+
+
+ASSET_VERSION = _asset_version()
+
 APP_VERSION = "1.2.0"
 # AstrBot prefixes reasoning models' output with this marker (see
 # core/pipeline/result_decorate/stage.py). Keep in sync with web/src/lib/reasoning.js.
@@ -1585,6 +1596,13 @@ async def session_avatar_file(request: web.Request) -> web.StreamResponse:
 RECALL_WINDOW = 60.0
 
 
+async def assets_info(request: web.Request) -> web.StreamResponse:
+    ctx = _ctx(request)
+    if not ctx.auth.is_authenticated(request):
+        return web.json_response({"ok": False, "error": "未登录"}, status=401)
+    return web.json_response({"ok": True, "version": ASSET_VERSION})
+
+
 async def message_recall(request: web.Request) -> web.StreamResponse:
     """Local recall: hide the content and leave a tombstone (AstrBot keeps its copy)."""
     ctx = _ctx(request)
@@ -2068,6 +2086,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/sessions/{id}/avatar/reset", session_avatar_reset)
     app.router.add_get("/session-avatar/{name}", session_avatar_file)
     app.router.add_get("/api/messages", messages_list)
+    app.router.add_get("/api/assets", assets_info)
     app.router.add_post("/api/messages/delete", messages_delete)
     app.router.add_post("/api/messages/{id}/recall", message_recall)
     app.router.add_delete("/api/messages/{id}", message_delete)

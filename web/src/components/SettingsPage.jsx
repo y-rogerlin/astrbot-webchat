@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Avatar from './Avatar';
 import PageHeader from './PageHeader';
 import { apiFetch } from '../lib/secure';
@@ -50,8 +50,33 @@ export default function SettingsPage({
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
   const [changing, setChanging] = useState(false);
+  const [appAsset, setAppAsset] = useState('');
+  const [assetMismatch, setAssetMismatch] = useState(false);
   const fileRef = useRef(null);
   const slotRef = useRef(null);
+
+  // Inside the Android shell the UI is bundled in the APK; warn when the
+  // bundled build is older than the one the server is serving.
+  useEffect(() => {
+    const bridge = typeof window !== 'undefined' ? window.AstrBotApp : null;
+    if (!bridge || typeof bridge.getAssetVersion !== 'function') return;
+    let value = '';
+    try {
+      value = String(bridge.getAssetVersion() || '');
+    } catch (error) {
+      value = '';
+    }
+    if (!value) return;
+    setAppAsset(value);
+    apiFetch('/api/assets', { cache: 'no-store' })
+      .then((response) => response.json())
+      .then((data) => {
+        if (data && data.version) {
+          setAssetMismatch(String(data.version) !== value);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const chooseFile = (slot) => {
     slotRef.current = slot;
@@ -298,7 +323,27 @@ export default function SettingsPage({
                 <span>授权</span>
                 <span className="text-[#1F2329] dark:text-[#F2F3F5]">MIT</span>
               </div>
+              {appAsset ? (
+                <div className="flex justify-between gap-3">
+                  <span className="shrink-0">App 内置资源</span>
+                  <span
+                    className={
+                      assetMismatch
+                        ? 'text-right text-[#E5484D]'
+                        : 'text-right text-[#1F2329] dark:text-[#F2F3F5]'
+                    }
+                  >
+                    {appAsset}
+                    {assetMismatch ? '（与服务器不一致）' : ''}
+                  </span>
+                </div>
+              ) : null}
             </div>
+            {assetMismatch ? (
+              <p className="mt-2 text-[11px] leading-4 text-[#E5484D]">
+                服务器前端已更新，App 仍在使用内置的旧界面；更新 APK 后才会同步。
+              </p>
+            ) : null}
             <button
               type="button"
               onClick={onLogout}

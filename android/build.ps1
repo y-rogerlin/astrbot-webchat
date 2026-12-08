@@ -42,12 +42,24 @@ $build = Join-Path $root "build"
 if (Test-Path $build) { Remove-Item -Recurse -Force $build }
 New-Item -ItemType Directory -Force (Join-Path $build "gen"), (Join-Path $build "classes"), (Join-Path $build "dex") | Out-Null
 
+Write-Host "=== bundled web assets ==="
+$webDist = Join-Path (Split-Path $root -Parent) "web\dist"
+if (-not (Test-Path (Join-Path $webDist "index.html"))) {
+    throw "web/dist not found. Run 'npm run build' in ../web first: the APK bundles the UI."
+}
+$assetsDir = Join-Path $build "assets"
+New-Item -ItemType Directory -Force (Join-Path $assetsDir "www") | Out-Null
+Copy-Item (Join-Path $webDist "*") (Join-Path $assetsDir "www") -Recurse -Force
+$assetVersion = (Get-FileHash (Join-Path $webDist "index.html") -Algorithm SHA256).Hash.Substring(0, 12).ToLower()
+Set-Content -Path (Join-Path $assetsDir "www\asset-version.txt") -Value $assetVersion -NoNewline -Encoding ASCII
+Write-Host "bundled UI: $assetVersion"
+
 Write-Host "=== aapt2 compile ==="
 & (Join-Path $buildTools "aapt2.exe") compile --dir (Join-Path $root "res") -o (Join-Path $build "res.zip")
 if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 
 Write-Host "=== aapt2 link ==="
-& (Join-Path $buildTools "aapt2.exe") link -o (Join-Path $build "app-unsigned.apk") -I $androidJar --manifest (Join-Path $root "AndroidManifest.xml") --java (Join-Path $build "gen") --min-sdk-version 23 --target-sdk-version 34 --version-code 4 --version-name "1.0.3" --custom-package com.astrbot.chat (Join-Path $build "res.zip") --auto-add-overlay
+& (Join-Path $buildTools "aapt2.exe") link -o (Join-Path $build "app-unsigned.apk") -I $androidJar --manifest (Join-Path $root "AndroidManifest.xml") --java (Join-Path $build "gen") --min-sdk-version 23 --target-sdk-version 34 --version-code 5 --version-name "1.0.4" --custom-package com.astrbot.chat (Join-Path $build "res.zip") -A $assetsDir --auto-add-overlay
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 Write-Host "=== javac ==="

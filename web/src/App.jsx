@@ -18,6 +18,7 @@ import TextSelectSheet from './components/TextSelectSheet';
 import useViewportHeight from './lib/useViewportHeight';
 import { previewText } from './lib/format';
 import { copyText, messageText } from './lib/clipboard';
+import { readCache, writeCache, clearCaches } from './lib/cache';
 
 const EMPTY_THEME = {
   background: null,
@@ -193,6 +194,10 @@ export default function App() {
 
   const openSession = useCallback(
     async (id) => {
+      const cached = readCache(id);
+      if (cached.length) {
+        setMessages(cached);
+      }
       try {
         const response = await apiFetch(`/api/sessions/${id}/activate`, {
           method: 'POST',
@@ -211,6 +216,7 @@ export default function App() {
           data.state || (data.upstream ? 'online' : 'connecting')
         );
         setMessages(Array.isArray(data.messages) ? data.messages : []);
+        writeCache(id, Array.isArray(data.messages) ? data.messages : []);
         setTyping(false);
         setQuote(null);
         setSelectMode(false);
@@ -282,9 +288,13 @@ export default function App() {
           Number(payload.session_id) === activeRef.current
         ) {
           const updated = payload.message;
-          setMessages((prev) =>
-            prev.map((item) => (item.id === updated.id ? updated : item))
-          );
+          setMessages((prev) => {
+            const next = prev.map((item) =>
+              item.id === updated.id ? updated : item
+            );
+            writeCache(activeRef.current, next);
+            return next;
+          });
         }
         return;
       }
@@ -295,7 +305,11 @@ export default function App() {
           payload.session_id === undefined ||
           Number(payload.session_id) === activeRef.current
         ) {
-          setMessages((prev) => prev.filter((item) => !ids.includes(item.id)));
+          setMessages((prev) => {
+            const next = prev.filter((item) => !ids.includes(item.id));
+            writeCache(activeRef.current, next);
+            return next;
+          });
         }
         setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
         return;
@@ -327,9 +341,13 @@ export default function App() {
           })
         );
         if (isActive) {
-          setMessages((prev) =>
-            prev.some((item) => item.id === message.id) ? prev : [...prev, message]
-          );
+          setMessages((prev) => {
+            const next = prev.some((item) => item.id === message.id)
+              ? prev
+              : [...prev, message];
+            writeCache(sid, next);
+            return next;
+          });
           if (message.direction === 'bot') {
             setTyping(false);
             if (chatViewRef.current === 'conversation') {
@@ -363,11 +381,13 @@ export default function App() {
       }
 
       if (payload.type === 'message_status') {
-        setMessages((prev) =>
-          prev.map((item) =>
+        setMessages((prev) => {
+          const next = prev.map((item) =>
             item.id === payload.id ? { ...item, status: payload.status } : item
-          )
-        );
+          );
+          writeCache(activeRef.current, next);
+          return next;
+        });
         return;
       }
 
@@ -516,6 +536,7 @@ export default function App() {
       /* ignore */
     }
     setAuthState('login');
+    clearCaches();
     setMessages([]);
     setUpstream(false);
     setTyping(false);
@@ -640,7 +661,11 @@ export default function App() {
           showToast(data.error || '删除失败');
           return;
         }
-        setMessages((prev) => prev.filter((item) => item.id !== message.id));
+        setMessages((prev) => {
+          const next = prev.filter((item) => item.id !== message.id);
+          writeCache(activeRef.current, next);
+          return next;
+        });
         showToast('已删除');
       } catch (error) {
         showToast('删除失败，请重试');
@@ -687,7 +712,11 @@ export default function App() {
         return;
       }
       const removed = new Set(selectedIds);
-      setMessages((prev) => prev.filter((item) => !removed.has(item.id)));
+      setMessages((prev) => {
+        const next = prev.filter((item) => !removed.has(item.id));
+        writeCache(activeRef.current, next);
+        return next;
+      });
       showToast(`已删除 ${selectedIds.length} 条`);
       exitSelect();
     } catch (error) {

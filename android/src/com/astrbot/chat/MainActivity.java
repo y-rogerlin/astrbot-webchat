@@ -24,6 +24,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -36,6 +37,11 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Map;
+
 public class MainActivity extends Activity {
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final String PREFS_NAME = "webchat";
@@ -43,6 +49,7 @@ public class MainActivity extends Activity {
 
     private String homeUrl;
     private String homeHost;
+    private String homeOrigin;
     private WebView webView;
     private ProgressBar progressBar;
     private LinearLayout errorView;
@@ -104,6 +111,25 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return handleUri(request.getUrl());
+            }
+
+            /**
+             * The UI ships inside the APK: page shells and /static/* are served
+             * from assets/www, everything else (API, uploads) still hits the
+             * server. Same origin is kept, so cookie auth keeps working.
+             */
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                try {
+                    if (homeOrigin == null || request.getUrl() == null) return null;
+                    if (!"GET".equalsIgnoreCase(request.getMethod())) return null;
+                    Uri uri = request.getUrl();
+                    String origin = uri.getScheme() + "://" + uri.getAuthority();
+                    if (!homeOrigin.equals(origin)) return null;
+                    return serveLocalAsset(uri.getPath());
+                } catch (Exception error) {
+                    return null;
+                }
             }
 
             @Override
@@ -215,6 +241,7 @@ public class MainActivity extends Activity {
         homeUrl = chatUrl(normalized);
         Uri parsed = Uri.parse(homeUrl);
         homeHost = parsed.getHost() == null ? "" : parsed.getHost();
+        homeOrigin = parsed.getScheme() + "://" + parsed.getAuthority();
         hideError();
         webView.loadUrl(homeUrl);
     }
@@ -230,6 +257,46 @@ public class MainActivity extends Activity {
             return baseUrl.replaceAll("/+$", "") + "/chat";
         }
         return baseUrl;
+    }
+
+    private static String mimeFor(String name) {
+        if (name.endsWith(".js")) return "application/javascript";
+        if (name.endsWith(".css")) return "text/css";
+        if (name.endsWith(".html")) return "text/html";
+        if (name.endsWith(".svg")) return "image/svg+xml";
+        if (name.endsWith(".png")) return "image/png";
+        if (name.endsWith(".woff2")) return "font/woff2";
+        if (name.endsWith(".txt")) return "text/plain";
+        return "application/octet-stream";
+    }
+
+    private WebResourceResponse serveLocalAsset(String rawPath) {
+        if (rawPath == null || rawPath.isEmpty()) return null;
+        String path = rawPath.replaceAll("/{2,}", "/");
+        String asset;
+        if ("/".equals(path)
+                || "/index.html".equals(path)
+                || path.endsWith("/chat")
+                || path.endsWith("/logs")
+                || path.endsWith("/settings")) {
+            asset = "www/index.html";
+        } else {
+            int index = path.indexOf("/static/");
+            if (index < 0) return null;
+            String relative = path.substring(index + "/static/".length());
+            if (relative.isEmpty() || relative.contains("..")) return null;
+            asset = "www/" + relative;
+        }
+        try {
+            InputStream stream = getAssets().open(asset);
+            String mime = mimeFor(asset);
+            String charset = mime.startsWith("text/") || mime.contains("javascript") ? "utf-8" : null;
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Cache-Control", "no-cache");
+            return new WebResourceResponse(mime, charset, 200, "OK", headers, stream);
+        } catch (IOException error) {
+            return null;
+        }
     }
 
     private void showServerDialog(boolean firstRun) {
@@ -502,6 +569,18 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openServerSettings() {
             runOnUiThread(() -> showServerDialog(false));
+        }
+
+        /** Build id of the bundled UI (assets/www/asset-version.txt). */
+        @JavascriptInterface
+        public String getAssetVersion() {
+            try (InputStream stream = getAssets().open("www/asset-version.txt")) {
+                byte[] buffer = new byte[64];
+                int read = stream.read(buffer);
+                return read > 0 ? new String(buffer, 0, read, "UTF-8").trim() : "";
+            } catch (Exception error) {
+                return "";
+            }
         }
     }
 

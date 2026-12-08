@@ -201,6 +201,7 @@ Android 目录是可选的 WebView 壳。仓库的 release/chat.apk 提供通用
        http://192.168.1.10:8090/
 
 3. 连接失败时可以点“修改服务器地址”；已经连接成功但想换地址时，清除应用数据或重装即可。
+4. **App 内置前端**：APK 里打包了一份 `web/dist`，WebView 会拦截同源请求、优先使用内置资源（API 仍走服务器）。因此修改网页后，需要重新构建 APK 才能让 App 用上新界面；「设置 → 关于」会显示内置资源版本，与服务器不一致时会提示更新。
 4. 自己构建：
 
        cd android
@@ -448,6 +449,7 @@ The android directory is an optional WebView wrapper. The repository provides a 
        http://192.168.1.10:8090/
 
 3. If the server is unreachable, use the "修改服务器地址" button. To change a working install, clear the app data or reinstall.
+4. **Bundled UI**: the APK ships a copy of `web/dist`; the WebView serves same-origin page/static requests from those assets (API calls still go to the server). Rebuild the APK after changing the web UI — Settings → About shows the bundled asset version and warns when it drifts from the server.
 4. Build it yourself:
 
        cd android
